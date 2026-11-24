@@ -288,3 +288,69 @@ def test_personal_event_badge_and_single_delete(integration_settings, monkeypatc
         agenda = client.get("/api/v1/agenda", headers=headers).json()
         personal_events = [e for e in agenda["events"] if e["id"] == event["id"]]
         assert personal_events == []
+
+@pytest.mark.integration
+def test_weekly_recurrence_falta_semanal(integration_settings, monkeypatch):
+    """Una cita semanal (falta semanal) cae siempre en el mismo día de la semana."""
+    profiles = {"token-rep": _profile("rep-1", representative=True)}
+    settings = replace(integration_settings, auth_base_url="https://auth.test")
+    install_fake_auth(monkeypatch, profiles, settings.auth_base_url)
+    with TestClient(create_app(settings)) as client:
+        headers = {"Authorization": "Bearer token-rep"}
+        group_id = client.post(
+            "/api/v1/groups",
+            headers=headers,
+            json={"entity_id": "entity-weekly", "name": "Coral Semanal"},
+        ).json()["id"]
+
+        created = client.post(
+            "/api/v1/events",
+            headers=headers,
+            json={
+                "group_id": group_id,
+                "scope": "group",
+                "kind": "rehearsal",
+                "title": "Ensayo semanal",
+                "starts_at": "2030-01-07T19:30:00+01:00",  # lunes
+                "ends_at": "2030-01-07T21:30:00+01:00",
+                "recurrence": "weekly",
+                "recurrence_until": "2030-01-27T23:59:59+01:00",
+            },
+        )
+        assert created.status_code == 201, created.text
+        first = created.json()
+        assert first["is_series"] is True
+        assert first["recurrence"] == "weekly"
+
+        agenda = client.get("/api/v1/agenda", headers=headers).json()
+        occurrences = [item for item in agenda["events"] if item["series_id"] == first["series_id"]]
+        days = sorted(item["starts_at"][:10] for item in occurrences)
+        # 7, 14 y 21 de enero: todas lunes, separadas siete días.
+        assert days == ["2030-01-07", "2030-01-14", "2030-01-21"]
+
+
+@pytest.mark.integration
+def test_unknown_recurrence_is_rejected(integration_settings, monkeypatch):
+    """Sólo se aceptan las repeticiones soportadas por el servidor."""
+    profiles = {"token-rep": _profile("rep-1", representative=True)}
+    settings = replace(integration_settings, auth_base_url="https://auth.test")
+    install_fake_auth(monkeypatch, profiles, settings.auth_base_url)
+    with TestClient(create_app(settings)) as client:
+        headers = {"Authorization": "Bearer token-rep"}
+        group_id = client.post(
+            "/api/v1/groups",
+            headers=headers,
+            json={"entity_id": "entity-bad-recurrence", "name": "Coral Rara"},
+        ).json()["id"]
+        response = client.post(
+            "/api/v1/events",
+            headers=headers,
+            json={
+                "group_id": group_id,
+                "kind": "rehearsal",
+                "title": "Ensayo imposible",
+                "starts_at": "2030-01-07T19:30:00+01:00",
+                "recurrence": "yearly",
+            },
+        )
+        assert response.status_code == 422

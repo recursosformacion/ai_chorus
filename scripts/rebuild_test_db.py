@@ -55,6 +55,7 @@ MIGRATIONS = [
     "040_migrate_preparation_works_to_spaces.sql",
     "041_consolidate_spaces.sql",
     "042_personal_projects.sql",
+    "043_prep_file_purpose_midi.sql",
     # 009_legacy_baseline NO se ejecuta en reconstrucción desde cero
 ]
 

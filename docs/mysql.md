@@ -51,6 +51,7 @@ $env:CHORUS_DATABASE_URL = "mysql+pymysql://usuario:password@127.0.0.1:3306/osap
 | `migrations/mysql/031_create_legacy_uploads.sql` | **Nueva**: `legacy_uploads` (13 registros desde amigos_uploads, file_id BIGINT preservado). |
 | `migrations/mysql/032_create_activity_log.sql` | **Nueva**: `activity_log` (57 registros desde amigos_events operacionales). |
 | `migrations/mysql/033_add_group_role_refs_to_members.sql` | **Nueva**: `group_members.group_admin_role_id`, `group_musical_role_id` + FKs. |
+| `migrations/mysql/043_prep_file_purpose_midi.sql` | **Nueva (0.16)**: amplía `preparation_work_files.purpose` con `midi` y `reference`, para no guardar los MIDI como `other`. |
 
 **NOTA:** No existe `009_legacy_baseline.sql` como archivo SQL. El reconocimiento de instalaciones legacy es una operación Python (`_register_legacy_baseline_recognition` en `app/db.py`).
 
@@ -168,3 +169,23 @@ El script crea el esquema, copia todas las tablas conservando IDs y aborta si My
 1. Crear base `osap_chorus` (o `osap_chorus_prod`) y usuario con permisos solo sobre ella.
 2. Configurar `CHORUS_DATABASE_URL` en el servicio systemd.
 3. Reiniciar Chorus y verificar `/health`, agenda y mensajes.
+
+### Actualización de una base existente (0.16.4)
+
+```powershell
+python scripts/upgrade_prod_db.py `
+  --expect-database osap_chorus `
+  --backup-dir ~/backups `
+  --apply --confirm-production
+```
+
+- Hace copia con `mariadb-dump` antes de tocar nada.
+- En una base legacy (existe `groups` pero no el historial completo) reconoce el baseline
+  `mysql_schema_v1`/`001_schema.sql` y aplica 004–043.
+- En una base vacía aplica 001–043 desde cero.
+- Si la base legacy está desviada (columnas ya presentes), ensayar sobre una copia y
+  reconstruir con 001–043 + copia de datos, como se hizo en la migración de producción
+  del 2026-11-24.
+- El cliente M2M de Chorus se configura en `[auth]` (`m2m_client_id`, `m2m_client_secret`,
+  `m2m_scope`, `m2m_audience`) y se reconcilia con
+  `osap-auth/scripts/provision_service_client.py`.

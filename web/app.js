@@ -76,21 +76,57 @@
   let activeProjectSpace = null;
   let agendaLoaded = false;
 
-  function readUiState(key) {
-    try { return localStorage.getItem(key); } catch (_) { return null; }
+  // Preferencias de interfaz (grupo/proyecto activo): NO son credenciales y se
+  // guardan en una cookie propia con prefijo, no en almacenamiento web.
+  const UI_COOKIE_PREFIX = "chorus_ui_";
+
+  function uiCookieName(key) {
+    return UI_COOKIE_PREFIX + String(key).replace(/[^a-z0-9_-]/gi, "_");
   }
+
+  function readUiState(key) {
+    try {
+      const name = uiCookieName(key);
+      const entry = document.cookie
+        .split("; ")
+        .find((part) => part.startsWith(name + "="));
+      if (!entry) return null;
+      const raw = entry.slice(name.length + 1);
+      return raw ? decodeURIComponent(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function writeUiState(key, value) {
     try {
-      if (value == null || value === "") localStorage.removeItem(key);
-      else localStorage.setItem(key, String(value));
+      const name = uiCookieName(key);
+      const secure = location.protocol === "https:" ? "; Secure" : "";
+      if (value == null || value === "") {
+        document.cookie = name + "=; Max-Age=0; path=/" + secure;
+        return;
+      }
+      document.cookie =
+        name + "=" + encodeURIComponent(String(value)) +
+        "; path=/; SameSite=Lax; Max-Age=31536000" + secure;
     } catch (_) { /* almacenamiento opcional */ }
   }
 
+  const messageTimers = {};
   function showMessage(id, message, kind = "") {
     const el = $(id);
     if (!el) return false;
+    clearTimeout(messageTimers[id]);
     el.textContent = message || "";
     el.className = "message" + (kind ? " " + kind : "");
+    if (message && kind === "success") {
+      messageTimers[id] = setTimeout(() => {
+        if (el.textContent === message) {
+          el.textContent = "";
+          el.className = "message";
+        }
+      }, 5000);
+    }
     return true;
   }
   function setBusy(button, busy, label) {
@@ -206,18 +242,34 @@
   let eventSectionsAvailable = false;
   let activeGroupId = "";
   let groupPickerOpen = false;
+  let agendaDayClickTimer = null;
 
   function activeGroup() {
     return (agendaState.groups || []).find((group) => group.id === activeGroupId) || null;
+  }
+
+  function groupById(groupId) {
+    return (agendaState.groups || []).find((group) => group.id === groupId) || null;
+  }
+
+  function activeWorkName() {
+    if (activeProjectSpace) return activeProjectSpace.name;
+    const group = activeGroup();
+    return group ? group.name : "";
   }
 
   function updateActiveGroupUi() {
     const button = $("active-group-button");
     if (!button) return;
     const group = activeGroup();
-    button.classList.toggle("hidden", !group);
+    const name = activeWorkName();
+    button.classList.toggle("hidden", !name);
     $("articles-button")?.classList.toggle("hidden", !group);
-    if (group) button.textContent = group.name;
+    if (name) {
+      button.textContent = `Mi Trabajo · ${name}`;
+      button.title = `Trabajo activo: ${name}. Cambiar grupo o proyecto.`;
+      button.setAttribute("aria-label", `Cambiar trabajo activo (${name})`);
+    }
   }
 
   function openGroupPicker() {
@@ -225,33 +277,76 @@
     if (!list) return;
     groupPickerOpen = true;
     list.replaceChildren();
-    (agendaState.groups || []).forEach((group) => {
+
+    const addSection = (label) => {
+      const heading = document.createElement("p");
+      heading.className = "group-picker-section";
+      heading.textContent = label;
+      list.append(heading);
+    };
+    const addCard = ({ markText, name, detail, active, onPick }) => {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "group-picker-card" + (group.id === activeGroupId ? " active" : "");
+      button.className = "group-picker-card" + (active ? " active" : "");
       const mark = document.createElement("span");
       mark.className = "group-mark";
-      mark.textContent = (group.name || "G").slice(0, 2).toUpperCase();
+      mark.textContent = markText;
       const copy = document.createElement("span");
-      const name = document.createElement("strong");
-      name.textContent = group.name;
-      const role = document.createElement("small");
-      role.textContent = group.role === "manager" ? "Responsable" : "Miembro";
-      copy.append(name, role);
+      const strong = document.createElement("strong");
+      strong.textContent = name;
+      const small = document.createElement("small");
+      small.textContent = detail;
+      copy.append(strong, small);
       button.append(mark, copy);
       button.addEventListener("click", () => {
-        setActiveGroup(group.id);
+        onPick();
         $("group-picker-modal").classList.add("hidden");
         groupPickerOpen = false;
       });
       list.append(button);
-    });
+    };
+
+    const groups = agendaState.groups || [];
+    const projects = (spacesState || []).filter((space) => space.space_type === "project");
+    if (groups.length) {
+      addSection("Grupos");
+      groups.forEach((group) => {
+        addCard({
+          markText: (group.name || "G").slice(0, 2).toUpperCase(),
+          name: group.name,
+          detail: group.role === "manager" ? "Responsable" : "Miembro",
+          active: !activeProjectSpace && group.id === activeGroupId,
+          onPick: () => setActiveGroup(group.id),
+        });
+      });
+    }
+    if (projects.length) {
+      addSection("Proyectos");
+      projects.forEach((space) => {
+        const owner = groupById(space.group_id);
+        addCard({
+          markText: (space.name || "P").slice(0, 2).toUpperCase(),
+          name: space.name,
+          detail: owner ? `Proyecto de ${owner.name}` : (space.group_id ? "Proyecto de grupo" : "Proyecto personal"),
+          active: activeProjectSpace?.id === space.id,
+          onPick: () => setActiveProject(space),
+        });
+      });
+    }
+    if (!groups.length && !projects.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Todavía no tienes grupos ni proyectos. Crea un proyecto en «Mis proyectos».";
+      list.append(empty);
+    }
     $("group-picker-modal").classList.remove("hidden");
   }
 
   function setActiveGroup(groupId, reloadMessages = true) {
     activeGroupId = groupId;
     writeUiState("chorus.activeGroupId", groupId);
+    writeUiState("chorus.activeWorkType", "group");
+    writeUiState("chorus.activeWorkId", groupId);
     writeUiState("chorus.activeProjectSpaceId", null);
     activeProjectSpace = null;
     const repertoireTitle = $("dashboard-repertorio")?.querySelector("h2");
@@ -277,7 +372,57 @@
     }
   }
 
+  function setActiveProject(space, reloadMessages = true) {
+    if (!space) return;
+    activeProjectSpace = space;
+    const groupId = space.group_id || "";
+    activeGroupId = groupId;
+    writeUiState("chorus.activeWorkType", "project");
+    writeUiState("chorus.activeWorkId", space.id);
+    writeUiState("chorus.activeProjectSpaceId", space.id);
+    writeUiState("chorus.activeGroupId", groupId || null);
+    const repertoireTitle = $("dashboard-repertorio")?.querySelector("h2");
+    if (repertoireTitle) repertoireTitle.textContent = space.name;
+    agendaFilter = groupId || "personal";
+    if (typeof renderProjects === "function") renderProjects();
+    updateActiveGroupUi();
+    renderAgenda();
+    renderGroupCard();
+    void loadPreparationWorks();
+    if (groupId) {
+      if (messageState.groupId !== groupId) {
+        messageState.groupId = groupId;
+        if (reloadMessages) void loadMessages();
+      }
+    } else {
+      messageState.groupId = "";
+      messageState.messages = [];
+      if (typeof renderMessages === "function") renderMessages();
+    }
+    const agendaModal = $("agenda-modal");
+    if (agendaModal && !agendaModal.classList.contains("hidden")) {
+      renderAgendaFilters();
+      renderAgendaCalendar();
+    }
+  }
+
   function ensureActiveGroup() {
+    const savedType = readUiState("chorus.activeWorkType");
+    const savedWorkId = readUiState("chorus.activeWorkId");
+    if (savedType === "project" && savedWorkId) {
+      const project = (spacesState || []).find(
+        (space) => space.id === savedWorkId && space.space_type === "project",
+      );
+      if (project) {
+        setActiveProject(project, false);
+        return;
+      }
+      if (!(spacesState || []).length) {
+        // Los espacios aún no están cargados: loadSpaces restaurará el proyecto
+        // guardado sin dejar que la selección por defecto de grupo lo pise.
+        return;
+      }
+    }
     const groups = agendaState.groups || [];
     if (!groups.length) {
       activeGroupId = "";
@@ -338,7 +483,18 @@
     try {
       spacesState = await request("/api/v1/spaces");
       renderProjects();
-      if (agendaLoaded && !activeGroup()) activateDefaultPersonalProject();
+      const savedType = readUiState("chorus.activeWorkType");
+      const savedWorkId = readUiState("chorus.activeWorkId");
+      const savedProject = savedType === "project" && savedWorkId
+        ? (spacesState || []).find(
+            (space) => space.id === savedWorkId && space.space_type === "project",
+          )
+        : null;
+      if (savedProject && activeProjectSpace?.id !== savedProject.id) {
+        setActiveProject(savedProject);
+      } else if (agendaLoaded && !activeGroup() && !activeProjectSpace) {
+        activateDefaultPersonalProject();
+      }
       renderGroupCard();
     } catch (error) {
       spacesState = [];
@@ -364,9 +520,12 @@
     const savedId = readUiState("chorus.activeProjectSpaceId");
     activeProjectSpace = projects.find((space) => space.id === savedId) || projects[0];
     writeUiState("chorus.activeProjectSpaceId", activeProjectSpace.id);
+    writeUiState("chorus.activeWorkType", "project");
+    writeUiState("chorus.activeWorkId", activeProjectSpace.id);
     const heading = $("dashboard-repertorio")?.querySelector("h2");
     if (heading) heading.textContent = activeProjectSpace.name;
     renderProjects();
+    updateActiveGroupUi();
     void loadPreparationWorks();
     return true;
   }
@@ -395,12 +554,7 @@
       open.textContent = activeProjectSpace?.id === space.id ? "Proyecto abierto" : "Trabajar";
       const activate = () => {
         const changed = !activeProjectSpace || activeProjectSpace.id !== space.id;
-        activeProjectSpace = space;
-        writeUiState("chorus.activeProjectSpaceId", space.id);
-        const heading = $("dashboard-repertorio") && $("dashboard-repertorio").querySelector("h2");
-        if (heading) heading.textContent = space.name;
-        renderProjects();
-        void loadPreparationWorks();
+        setActiveProject(space);
         const panel = $("dashboard-repertorio");
         if (panel) panel.scrollIntoView({behavior: "smooth", block: "start"});
         if (!changed) {
@@ -436,11 +590,7 @@
       $("project-form").reset();
       $("project-form").classList.add("hidden");
       await loadSpaces();
-      activeProjectSpace = space;
-      writeUiState("chorus.activeProjectSpaceId", space.id);
-      $("dashboard-repertorio").querySelector("h2").textContent = space.name;
-      renderProjects();
-      await loadPreparationWorks();
+      setActiveProject(space);
       showMessage("project-message", "Proyecto creado. Ya puedes añadir obras y programas.", "success");
     } catch (error) {
       showMessage("project-message", error.message, "error");
@@ -761,22 +911,55 @@
     return card;
   }
 
+  function renderAgendaLine(event) {
+    const row = document.createElement("article");
+    row.className = "agenda-line";
+    const when = document.createElement("span");
+    when.className = "agenda-line-when";
+    when.textContent = formatEventDate(event.starts_at);
+    const title = document.createElement("strong");
+    title.className = "agenda-line-title";
+    title.textContent = event.title;
+    const place = document.createElement("span");
+    place.className = "agenda-line-place";
+    place.textContent = event.location || "Sin lugar";
+    const rsvp = document.createElement("label");
+    rsvp.className = "agenda-line-rsvp";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = event.my_rsvp === "yes";
+    check.addEventListener("click", (clickEvent) => clickEvent.stopPropagation());
+    check.addEventListener("change", () => {
+      void setRsvp(event.id, check.checked ? "yes" : "no", check);
+    });
+    rsvp.append(check, document.createTextNode(" Asisto"));
+    row.append(when, title, place, rsvp);
+    if (event.can_manage) {
+      row.classList.add("agenda-line-editable");
+      row.addEventListener("click", () => openEventForm(event));
+    }
+    return row;
+  }
+
   function renderAgenda() {
     const now = Date.now();
-    const events = (agendaState.events || []).filter(
-      (event) => new Date(event.starts_at).getTime() >= now
-        && (!activeGroupId || !event.group_id || event.group_id === activeGroupId),
-    );
+    const weekEnd = now + 7 * 24 * 60 * 60 * 1000;
+    const events = (agendaState.events || []).filter((event) => {
+      const at = new Date(event.starts_at).getTime();
+      if (at < now || at >= weekEnd) return false;
+      if (!activeGroupId) return event.scope === "personal" || !event.group_id;
+      return event.scope === "personal" || !event.group_id || event.group_id === activeGroupId;
+    });
     const content = $("dash-next-content");
     const empty = $("dash-next-empty");
     const badge = $("dash-event-badge");
     if (events.length) {
       content.classList.remove("hidden");
       empty.classList.add("hidden");
-      badge.textContent = `${events.length} ${events.length === 1 ? "evento" : "eventos"}`;
+      badge.textContent = `${events.length} ${events.length === 1 ? "evento" : "eventos"} · 7 días`;
       badge.className = "badge " + (events[0].my_rsvp ? "badge-green" : "badge-gold");
       content.replaceChildren();
-      events.forEach((event, index) => content.append(renderEvent(event, index === 0)));
+      events.forEach((event) => content.append(renderAgendaLine(event)));
     } else {
       content.classList.add("hidden");
       content.replaceChildren();
@@ -1383,7 +1566,187 @@
       setBusy(button, false);
     }
   }
-  let groupAdminState = { group: null, catalog: { admin: [], musical: [], section: [] }, members: [] };
+  let groupAdminState = {
+    group: null,
+    catalog: { admin: [], musical: [], section: [] },
+    members: [],
+    languages: [],
+    repertoire: [],
+    venues: [],
+  };
+
+  const ISO_LANGUAGES = {
+    ca: "Català", es: "Español", en: "English", eu: "Euskara", gl: "Galego",
+    fr: "Français", pt: "Português", it: "Italiano", de: "Deutsch", nl: "Nederlands",
+    oc: "Occitan", ast: "Asturianu", ar: "العربية", ru: "Русский", zh: "中文",
+  };
+
+  function languageLabel(code) {
+    const value = String(code || "").trim();
+    if (!value) return "";
+    const key = value.toLowerCase();
+    return ISO_LANGUAGES[key] || value;
+  }
+
+  function normaliseGroupCodes(values) {
+    if (!Array.isArray(values)) return [];
+    const seen = new Set();
+    const result = [];
+    values.forEach((item) => {
+      const raw = typeof item === "string" ? item : (item && item.value);
+      const code = String(raw || "").trim();
+      if (!code) return;
+      const key = code.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(code);
+    });
+    return result;
+  }
+
+  function normaliseGroupPositions(values) {
+    if (!Array.isArray(values)) return [];
+    return values
+      .map((item) => {
+        if (typeof item === "string") return { value: item.trim(), position: 0 };
+        return {
+          value: String((item && item.value) || "").trim(),
+          position: Number.isFinite(Number(item && item.position)) ? Number(item.position) : 0,
+        };
+      })
+      .filter((item) => item.value);
+  }
+
+  function syncGroupActiveState() {
+    const dissolved = Boolean($("ga-dissolution-date").value);
+    $("ga-active").checked = !dissolved;
+  }
+
+  function renderGroupQuickFacts() {
+    const select = $("ga-formation-type");
+    const label = select.selectedOptions[0] ? select.selectedOptions[0].textContent : "Sin definir";
+    if ($("ga-quick-type")) $("ga-quick-type").textContent = label;
+    const count = Number($("ga-member-count").value);
+    if ($("ga-quick-members")) {
+      $("ga-quick-members").textContent = Number.isFinite(count) && count > 0 ? `${count} personas` : "—";
+    }
+  }
+
+  function renderGroupLanguages() {
+    const container = $("ga-language-chips");
+    if (!container) return;
+    container.replaceChildren();
+    if (!groupAdminState.languages.length) {
+      const empty = document.createElement("span");
+      empty.className = "ga-chips-empty";
+      empty.textContent = "Sin idiomas indicados.";
+      container.append(empty);
+      return;
+    }
+    groupAdminState.languages.forEach((code) => {
+      const chip = document.createElement("span");
+      chip.className = "ga-chip";
+      const label = document.createElement("span");
+      label.textContent = languageLabel(code);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ga-chip-x";
+      remove.setAttribute("aria-label", `Quitar ${languageLabel(code)}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        groupAdminState.languages = groupAdminState.languages.filter((item) => item !== code);
+        renderGroupLanguages();
+      });
+      chip.append(label, remove);
+      container.append(chip);
+    });
+  }
+
+  function addGroupLanguage() {
+    const input = $("ga-language-input");
+    String(input.value || "").split(",").forEach((raw) => {
+      const code = raw.trim().toLowerCase();
+      if (!code) return;
+      if (!groupAdminState.languages.some((item) => item.toLowerCase() === code)) {
+        groupAdminState.languages.push(code);
+      }
+    });
+    input.value = "";
+    renderGroupLanguages();
+  }
+
+  function renderGroupRows(kind) {
+    const isRepertoire = kind === "repertoire";
+    const container = $(isRepertoire ? "ga-repertoire-list" : "ga-venues-list");
+    if (!container) return;
+    const rows = isRepertoire ? groupAdminState.repertoire : groupAdminState.venues;
+    container.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement("p");
+      empty.className = "ga-rows-empty";
+      empty.textContent = isRepertoire ? "Sin repertorio definido." : "Sin lugares habituales.";
+      container.append(empty);
+      return;
+    }
+    rows.forEach((row, index) => {
+      const line = document.createElement("div");
+      line.className = "ga-row";
+      const name = document.createElement("input");
+      name.type = "text";
+      name.maxLength = 160;
+      name.value = row.value || "";
+      name.placeholder = isRepertoire ? "Ej. Música sacra" : "Ej. Auditorio municipal";
+      name.setAttribute("aria-label", isRepertoire ? "Repertorio" : "Lugar habitual");
+      name.addEventListener("input", () => { row.value = name.value; });
+      const position = document.createElement("input");
+      position.type = "number";
+      position.min = "0";
+      position.step = "1";
+      position.className = "ga-row-position";
+      position.value = String(row.position || index + 1);
+      position.setAttribute("aria-label", "Posición");
+      position.addEventListener("input", () => {
+        row.position = parseInt(position.value, 10) || 0;
+      });
+      const up = document.createElement("button");
+      up.type = "button";
+      up.className = "ga-row-move";
+      up.textContent = "↑";
+      up.setAttribute("aria-label", "Subir");
+      up.disabled = index === 0;
+      up.addEventListener("click", () => {
+        [rows[index - 1], rows[index]] = [rows[index], rows[index - 1]];
+        renderGroupRows(kind);
+      });
+      const down = document.createElement("button");
+      down.type = "button";
+      down.className = "ga-row-move";
+      down.textContent = "↓";
+      down.setAttribute("aria-label", "Bajar");
+      down.disabled = index === rows.length - 1;
+      down.addEventListener("click", () => {
+        [rows[index + 1], rows[index]] = [rows[index], rows[index + 1]];
+        renderGroupRows(kind);
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ga-row-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", "Quitar");
+      remove.addEventListener("click", () => {
+        rows.splice(index, 1);
+        renderGroupRows(kind);
+      });
+      line.append(name, position, up, down, remove);
+      container.append(line);
+    });
+  }
+
+  function addGroupRow(kind) {
+    const rows = kind === "repertoire" ? groupAdminState.repertoire : groupAdminState.venues;
+    rows.push({ value: "", position: rows.length + 1 });
+    renderGroupRows(kind);
+  }
 
   function _options(items, selected, empty) {
     const fragment = document.createDocumentFragment();
@@ -1396,6 +1759,9 @@
 
 async function openGroupAdmin(item) {
     groupAdminState.group = item;
+    groupAdminState.languages = normaliseGroupCodes(item.language);
+    groupAdminState.repertoire = normaliseGroupPositions(item.repertoire);
+    groupAdminState.venues = normaliseGroupPositions(item.venues);
     $("group-admin-modal").classList.remove("hidden");
     $("ga-title").textContent = item.name;
     $("ga-name").value = item.name;
@@ -1407,12 +1773,26 @@ async function openGroupAdmin(item) {
     $("ga-region").value = item.region || "";
     $("ga-country-code").value = item.country_code || "";
     $("ga-venue").value = item.venue || "";
-    $("ga-formation-type").value = item.formation_type || "";
+    const formation = String(item.formation_type || "").trim().toLowerCase();
+    const formationSelect = $("ga-formation-type");
+    if (formation && !Array.from(formationSelect.options).some((option) => option.value === formation)) {
+      formationSelect.append(new Option(item.formation_type, formation));
+    }
+    formationSelect.value = formation;
     $("ga-member-count").value = item.member_count !== null && item.member_count !== undefined ? item.member_count : "";
     $("ga-public-email").value = item.public_email || "";
-    $("ga-language").value = Array.isArray(item.language) ? item.language.join(", ") : (item.language || "");
-    $("ga-repertoire").value = Array.isArray(item.repertoire) ? item.repertoire.map(r => `${r.value || ""}|${r.position || ""}`).join("\n") : "";
-    $("ga-venues").value = Array.isArray(item.venues) ? item.venues.map(v => `${v.value || ""}|${v.position || ""}`).join("\n") : "";
+    $("ga-website").value = item.website || "";
+    $("ga-social").value = item.social_links || "";
+    $("ga-dissolution-enabled").checked = Boolean(item.dissolution_date);
+    $("ga-dissolution-date").disabled = !item.dissolution_date;
+    $("ga-logo-mark").textContent = (item.name || "G").trim().slice(0, 1).toUpperCase();
+    $("ga-language-input").value = "";
+    $("ga-members-message").textContent = "";
+    syncGroupActiveState();
+    renderGroupQuickFacts();
+    renderGroupLanguages();
+    renderGroupRows("repertoire");
+    renderGroupRows("venues");
     try {
       showMessage("ga-message", "", "");
       const [catalog, members] = await Promise.all([
@@ -1502,24 +1882,23 @@ async function openGroupAdmin(item) {
 async function saveGroupData(event) {
     event.preventDefault();
     if (!groupAdminState.group) return;
+    const save = $("ga-save");
     try {
-      // Serializar JSON
-      const language = $("ga-language").value.trim();
-      const languageArray = language ? language.split(",").map(s => s.trim()).filter(Boolean) : null;
-      
-      const repertoireText = $("ga-repertoire").value.trim();
-      const repertoire = repertoireText ? repertoireText.split("\n").map(line => {
-        const [value, position] = line.split("|").map(s => s.trim());
-        return { value, position: parseInt(position, 10) || 0 };
-      }).filter(r => r.value) : null;
-      
-      const venuesText = $("ga-venues").value.trim();
-      const venues = venuesText ? venuesText.split("\n").map(line => {
-        const [value, position] = line.split("|").map(s => s.trim());
-        return { value, position: parseInt(position, 10) || 0 };
-      }).filter(r => r.value) : null;
+      // Los idiomas pendientes de añadir se incorporan antes de guardar.
+      if ($("ga-language-input").value.trim()) addGroupLanguage();
 
-      await request(`/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}`, {
+      const languageArray = groupAdminState.languages.length
+        ? groupAdminState.languages.slice()
+        : null;
+      const repertoire = groupAdminState.repertoire
+        .filter((row) => String(row.value || "").trim())
+        .map((row, index) => ({ value: row.value.trim(), position: row.position || index + 1 }));
+      const venues = groupAdminState.venues
+        .filter((row) => String(row.value || "").trim())
+        .map((row, index) => ({ value: row.value.trim(), position: row.position || index + 1 }));
+
+      setBusy(save, true, "Guardando…");
+      const updated = await request(`/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}`, {
         method: "PATCH",
         body: JSON.stringify({
           name: $("ga-name").value.trim(),
@@ -1530,18 +1909,30 @@ async function saveGroupData(event) {
           region: $("ga-region").value.trim() || null,
           country_code: $("ga-country-code").value.trim().toUpperCase() || null,
           venue: $("ga-venue").value.trim() || null,
-          formation_type: $("ga-formation-type").value.trim() || null,
+          formation_type: $("ga-formation-type").value || null,
           member_count: $("ga-member-count").value ? parseInt($("ga-member-count").value, 10) : null,
           public_email: $("ga-public-email").value.trim() || null,
           language: languageArray,
-          repertoire: repertoire,
-          venues: venues,
+          repertoire: repertoire.length ? repertoire : null,
+          venues: venues.length ? venues : null,
         }),
       });
-      showMessage("ga-message", "Datos del grupo guardados.", "success");
-      await loadAgenda();
+
+      // El formulario no pierde nada de lo escrito: se repinta con la respuesta.
+      if (updated && updated.id) {
+        groupAdminState.group = { ...groupAdminState.group, ...updated };
+        $("ga-title").textContent = updated.name || groupAdminState.group.name;
+        $("ga-logo-mark").textContent = (updated.name || "G").trim().slice(0, 1).toUpperCase();
+        const current = (agendaState.groups || []).find((group) => group.id === updated.id);
+        if (current) Object.assign(current, updated);
+        renderGroupCard();
+        updateActiveGroupUi();
+      }
+      showMessage("ga-message", "Datos de la agrupación guardados.", "success");
     } catch (error) {
       showMessage("ga-message", error.message, "error");
+    } finally {
+      setBusy(save, false);
     }
   }
   async function loadMaterialGroups() {
@@ -1749,9 +2140,15 @@ async function saveGroupData(event) {
   let agendaFilter = "";
 
   function eventMatchesFilter(event) {
-    if (agendaFilter === "all") return true;
+    if (agendaFilter === "all" || !agendaFilter) return true;
     if (agendaFilter === "personal") return event.scope === "personal" || !event.group_id;
-    return String(event.group_id || "") === agendaFilter;
+    // Las citas «Particular» no pertenecen a ningún grupo: deben seguir visibles
+    // aunque el filtro activo sea el de un grupo.
+    return (
+      event.scope === "personal"
+      || !event.group_id
+      || String(event.group_id || "") === agendaFilter
+    );
   }
 
   function renderAgendaFilters() {
@@ -1773,16 +2170,28 @@ async function saveGroupData(event) {
     });
   }
 
+  function startOfWeek(date) {
+    const value = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const offset = (value.getDay() + 6) % 7;
+    value.setDate(value.getDate() - offset);
+    return value;
+  }
+  function addDays(date, days) {
+    const value = new Date(date);
+    value.setDate(value.getDate() + days);
+    return value;
+  }
+  function agendaWeekLabel(start) {
+    const end = addDays(start, 6);
+    const fmt = new Intl.DateTimeFormat("es-ES", { day: "2-digit", month: "short" });
+    return `Semana del ${fmt.format(start)} al ${fmt.format(end)}`;
+  }
+
   function renderAgendaCalendar() {
     const calendar = $("agenda-calendar");
     if (!calendar) return;
-    const cursor = agendaCursor;
-    const year = cursor.getFullYear();
-    const month = cursor.getMonth();
-    const monthLabel = new Intl.DateTimeFormat("es-ES", {
-      month: "long", year: "numeric",
-    }).format(cursor);
-    $("agenda-month").textContent = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1);
+    const start = startOfWeek(agendaCursor);
+    $("agenda-month").textContent = agendaWeekLabel(start);
     calendar.replaceChildren();
     ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].forEach((day) => {
       const cell = document.createElement("div");
@@ -1790,16 +2199,13 @@ async function saveGroupData(event) {
       cell.textContent = day;
       calendar.append(cell);
     });
-    const first = new Date(year, month, 1);
-    const offset = (first.getDay() + 6) % 7;
-    const start = new Date(year, month, 1 - offset);
     const events = (agendaState.events || []).filter(eventMatchesFilter);
     const todayKey = new Date().toDateString();
-    for (let index = 0; index < 42; index += 1) {
-      const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
+    for (let index = 0; index < 7; index += 1) {
+      const date = addDays(start, index);
       const cell = document.createElement("button");
       cell.type = "button";
-      cell.className = "day" + (date.getMonth() !== month ? " muted" : "");
+      cell.className = "day";
       if (date.toDateString() === agendaSelected.toDateString()) cell.classList.add("selected");
       if (date.toDateString() === todayKey) cell.classList.add("today");
       const number = document.createElement("span");
@@ -1817,9 +2223,20 @@ async function saveGroupData(event) {
         cell.append(dot);
       }
       cell.addEventListener("click", () => {
+        // No re-renderizar de inmediato: destruiría la celda antes del dblclick.
+        clearTimeout(agendaDayClickTimer);
+        agendaDayClickTimer = setTimeout(() => {
+          agendaSelected = date;
+          agendaCursor = start;
+          renderAgendaCalendar();
+        }, 220);
+      });
+      cell.addEventListener("dblclick", () => {
+        clearTimeout(agendaDayClickTimer);
         agendaSelected = date;
-        agendaCursor = new Date(date.getFullYear(), date.getMonth(), 1);
+        agendaCursor = start;
         renderAgendaCalendar();
+        void openEventForm();
       });
       calendar.append(cell);
     }
@@ -1835,13 +2252,15 @@ async function saveGroupData(event) {
     const container = $("agenda-day-events");
     if (!container) return;
     container.replaceChildren();
-    const title = new Intl.DateTimeFormat("es-ES", {
-      weekday: "long", day: "2-digit", month: "long",
-    }).format(agendaSelected);
-    $("agenda-day-title").textContent = title.charAt(0).toUpperCase() + title.slice(1);
+    const start = startOfWeek(agendaCursor);
+    const end = addDays(start, 7);
+    $("agenda-day-title").textContent = agendaWeekLabel(start);
     const rows = (agendaState.events || [])
       .filter(eventMatchesFilter)
-      .filter((event) => eventDate(event)?.toDateString() === agendaSelected.toDateString())
+      .filter((event) => {
+        const at = eventDate(event);
+        return at && at >= start && at < end;
+      })
       .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
     if (!rows.length) {
       const empty = document.createElement("div");
@@ -1851,65 +2270,17 @@ async function saveGroupData(event) {
       icon.setAttribute("aria-hidden", "true");
       icon.textContent = "▦";
       const text = document.createElement("p");
-      text.textContent = "No hay eventos este día.";
+      text.textContent = "No hay eventos esta semana.";
       empty.append(icon, text);
       container.append(empty);
       return;
     }
-    rows.forEach((event) => {
-      const card = document.createElement("article");
-      card.className = "agenda-day-event";
-      const head = document.createElement("div");
-      head.className = "agenda-day-event-head";
-      const time = document.createElement("strong");
-      time.textContent = agendaTime(event) || "Todo el día";
-      const creator = document.createElement("span");
-      creator.className = "agenda-creator-badge";
-      creator.textContent = event.creator_badge || "D";
-      creator.title = "Creado por el autor de la cita";
-      const kind = document.createElement("span");
-      kind.className = "agenda-kind";
-      kind.textContent = kindLabel(event.kind);
-      head.append(time, creator, kind);
-      if (event.can_manage) {
-        const edit = document.createElement("button");
-        edit.type = "button";
-        edit.className = "agenda-edit-button";
-        edit.textContent = "Editar";
-        edit.addEventListener("click", () => openEventForm(event));
-        head.append(edit);
-      }
-      const name = document.createElement("h4");
-      name.textContent = event.title;
-      const meta = document.createElement("p");
-      meta.textContent = [event.location, event.group_name].filter(Boolean).join(" · ") || "Sin lugar asignado";
-      card.append(head, name, meta);
-      if (event.notes) {
-        const notes = document.createElement("p");
-        notes.className = "agenda-day-notes";
-        notes.textContent = event.notes;
-        card.append(notes);
-      }
-      if (event.kind !== "note" && event.scope !== "personal") {
-        const actions = document.createElement("div");
-        actions.className = "agenda-rsvp";
-        [["yes", "Asisto"], ["no", "No asisto"]].forEach(([status, label]) => {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "agenda-rsvp-button" + (event.my_rsvp === status ? " active" : "");
-          button.textContent = label;
-          button.addEventListener("click", () => void setRsvp(event.id, status, button));
-          actions.append(button);
-        });
-        card.append(actions);
-      }
-      container.append(card);
-    });
+    rows.forEach((event) => container.append(renderAgendaLine(event)));
   }
 
   function openAgendaModal() {
     agendaSelected = new Date();
-    agendaCursor = new Date(agendaSelected.getFullYear(), agendaSelected.getMonth(), 1);
+    agendaCursor = startOfWeek(agendaSelected);
     if (!agendaFilter) agendaFilter = activeGroupId || "all";
     $("agenda-modal").classList.remove("hidden");
     renderAgendaFilters();
@@ -1921,9 +2292,11 @@ async function saveGroupData(event) {
     return modal && !modal.classList.contains("hidden") ? "agenda-message" : "dash-event-message";
   }
 
-  async function setRsvp(eventId, status, button) {
+  async function setRsvp(eventId, status, control) {
     const target = agendaMessageTarget();
-    setBusy(button, true, "Guardando…");
+    const isCheckbox = control && control.type === "checkbox";
+    if (isCheckbox) control.disabled = true;
+    else setBusy(control, true, "Guardando…");
     try {
       await request(`/api/v1/events/${encodeURIComponent(eventId)}/rsvp`, {
         method: "POST",
@@ -1938,7 +2311,8 @@ async function saveGroupData(event) {
     } catch (error) {
       showMessage(target, error.message, "error");
     } finally {
-      setBusy(button, false);
+      if (isCheckbox) control.disabled = false;
+      else setBusy(control, false);
     }
   }
 
@@ -2177,6 +2551,44 @@ async function saveGroupData(event) {
     } catch (error) {
       showMessage("login-error", error.message, "error");
     }
+  }
+  async function startOidcRedirect() {
+    try {
+      const data = await request("/api/v1/auth/oidc/start", {}, false);
+      if (!data || !data.authorize_url) throw new Error("El acceso con OSAP no está configurado.");
+      window.location.assign(data.authorize_url);
+    } catch (error) {
+      showMessage("login-error", error.message, "error");
+    }
+  }
+  function readOidcAutoAt() {
+    try {
+      const entry = document.cookie
+        .split("; ")
+        .find((part) => part.startsWith("chorus_oidc_auto_at="));
+      if (!entry) return 0;
+      return Number(decodeURIComponent(entry.slice(entry.indexOf("=") + 1))) || 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+  function clearOidcAutoAt() {
+    try {
+      document.cookie = "chorus_oidc_auto_at=; Max-Age=0; path=/";
+    } catch (_) { /* almacenamiento opcional */ }
+  }
+  function markOidcAutoAt() {
+    try {
+      document.cookie =
+        "chorus_oidc_auto_at=" + Date.now() + "; path=/; SameSite=Lax; Max-Age=120";
+    } catch (_) { /* almacenamiento opcional */ }
+  }
+  function maybeAutoOidc() {
+    const params = new URLSearchParams(location.search);
+    if (params.get("local") === "1") return;
+    if (Date.now() - readOidcAutoAt() < 120000) return;
+    markOidcAutoAt();
+    void startOidcRedirect();
   }
   async function completeHandoff(token, refreshToken) {
     try {
@@ -2886,7 +3298,37 @@ async function saveGroupData(event) {
   $("inbox-reply").addEventListener("submit",(event)=>{void sendInboxReply(event, true);});
   $("inbox-reply-sender").addEventListener("click",()=>{void sendInboxReply({preventDefault(){}}, false);});
   $("ga-close").addEventListener("click",()=>{$("group-admin-modal").classList.add("hidden");});
+  $("ga-cancel").addEventListener("click",()=>{$("group-admin-modal").classList.add("hidden");});
+  $("group-admin-modal").addEventListener("click",(event)=>{
+    if (event.target === $("group-admin-modal")) $("group-admin-modal").classList.add("hidden");
+  });
   $("ga-edit-form").addEventListener("submit",(event)=>{void saveGroupData(event);});
+  $("ga-language-add").addEventListener("click", addGroupLanguage);
+  $("ga-language-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addGroupLanguage();
+    }
+  });
+  $("ga-repertoire-add").addEventListener("click", () => addGroupRow("repertoire"));
+  $("ga-venues-add").addEventListener("click", () => addGroupRow("venues"));
+  $("ga-dissolution-enabled").addEventListener("change", () => {
+    const enabled = $("ga-dissolution-enabled").checked;
+    $("ga-dissolution-date").disabled = !enabled;
+    if (!enabled) $("ga-dissolution-date").value = "";
+    syncGroupActiveState();
+  });
+  $("ga-active").addEventListener("change", () => {
+    // "Agrupación activa" y fecha de disolución son dos caras del mismo dato.
+    if ($("ga-active").checked && $("ga-dissolution-date").value) {
+      $("ga-dissolution-date").value = "";
+      $("ga-dissolution-enabled").checked = false;
+      $("ga-dissolution-date").disabled = true;
+    }
+    syncGroupActiveState();
+  });
+  $("ga-formation-type").addEventListener("change", renderGroupQuickFacts);
+  $("ga-member-count").addEventListener("input", renderGroupQuickFacts);
   const PROFILE_READ_ONLY = new Set([
     "user_id", "id", "sub", "email", "roles", "status", "email_verified",
     "avatar_url", "onboarding", "created_at", "updated_at", "last_login",
@@ -3007,11 +3449,13 @@ async function saveGroupData(event) {
     const modalAvatar = $("profile-modal-avatar-preview");
     if (modalAvatar) paintAvatar(modalAvatar, profileAvatarInitials, profileAvatarUrl);
 
-    const account = profileSection(container, "Cuenta");
-    profileField(account, "email", profile.email, {label: "Correo electrónico"});
-    profileField(account, "email_verified", profile.email_verified, {checkbox: true, editable: false});
+    const left = document.createElement("div");
+    left.className = "profile-column";
+    const right = document.createElement("div");
+    right.className = "profile-column";
+    container.append(left, right);
 
-    const personal = profileSection(container, "Datos personales");
+    const personal = profileSection(left, "Datos personales");
     if (avatarEditor) personal.append(avatarEditor);
     const preferred = [
       "name", "nickname", "first_name", "last_name", "phone", "phone_number",
@@ -3042,37 +3486,7 @@ async function saveGroupData(event) {
       personal.append(empty);
     }
 
-    const preferences = profileSection(container, "Preferencias de noticias");
-    if (typeof profile.news_opt_in === "boolean") {
-      profileField(preferences, "news_opt_in", profile.news_opt_in, {checkbox: true, editable: false});
-    }
-    const languages = Array.isArray(profile.news_languages) ? profile.news_languages.slice() : [];
-    if (profile.news_language && !languages.includes(profile.news_language)) {
-      languages.unshift(profile.news_language);
-    }
-    const languageField = document.createElement("div");
-    languageField.className = "profile-field";
-    const languageLabel = document.createElement("span");
-    languageLabel.textContent = "Idiomas";
-    languageField.append(languageLabel);
-    profileChips(languageField, languages.map(profileLanguageName), "Sin idiomas seleccionados");
-    preferences.append(languageField);
-    const topicsField = document.createElement("div");
-    topicsField.className = "profile-field";
-    const topicsLabel = document.createElement("span");
-    topicsLabel.textContent = "Temas";
-    topicsField.append(topicsLabel);
-    const topics = Array.isArray(profile.news_topics)
-      ? profile.news_topics.map((topic) => String(topic).replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase()))
-      : [];
-    profileChips(topicsField, topics, "Sin temas seleccionados");
-    preferences.append(topicsField);
-    const newsNote = document.createElement("p");
-    newsNote.className = "profile-note";
-    newsNote.textContent = "Estas preferencias se gestionan desde el apartado de noticias.";
-    preferences.append(newsNote);
-
-    const memberships = profileSection(container, "Pertenencias");
+    const memberships = profileSection(left, "Pertenencias");
     const membershipRows = Array.isArray(profile.memberships) ? profile.memberships : [];
     if (!membershipRows.length) {
       const empty = document.createElement("p");
@@ -3107,6 +3521,40 @@ async function saveGroupData(event) {
       });
       memberships.append(list);
     }
+
+    const account = profileSection(right, "Cuenta");
+    profileField(account, "email", profile.email, {label: "Correo electrónico"});
+    profileField(account, "email_verified", profile.email_verified, {checkbox: true, editable: false});
+
+    const preferences = profileSection(right, "Preferencias de noticias");
+    if (typeof profile.news_opt_in === "boolean") {
+      profileField(preferences, "news_opt_in", profile.news_opt_in, {checkbox: true, editable: false});
+    }
+    const languages = Array.isArray(profile.news_languages) ? profile.news_languages.slice() : [];
+    if (profile.news_language && !languages.includes(profile.news_language)) {
+      languages.unshift(profile.news_language);
+    }
+    const languageField = document.createElement("div");
+    languageField.className = "profile-field profile-field-wide";
+    const languageLabel = document.createElement("span");
+    languageLabel.textContent = "Idiomas";
+    languageField.append(languageLabel);
+    profileChips(languageField, languages.map(profileLanguageName), "Sin idiomas seleccionados");
+    preferences.append(languageField);
+    const topicsField = document.createElement("div");
+    topicsField.className = "profile-field profile-field-wide";
+    const topicsLabel = document.createElement("span");
+    topicsLabel.textContent = "Temas";
+    topicsField.append(topicsLabel);
+    const topics = Array.isArray(profile.news_topics)
+      ? profile.news_topics.map((topic) => String(topic).replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase()))
+      : [];
+    profileChips(topicsField, topics, "Sin temas seleccionados");
+    preferences.append(topicsField);
+    const newsNote = document.createElement("p");
+    newsNote.className = "profile-note";
+    newsNote.textContent = "Estas preferencias se gestionan desde el apartado de noticias.";
+    preferences.append(newsNote);
   }
   $("profile-modal-avatar-upload").addEventListener("click", () => $("avatar-file").click());
   $("profile-modal-avatar-remove").addEventListener("click", async () => {
@@ -3256,7 +3704,12 @@ async function saveGroupData(event) {
   $("project-form").addEventListener("submit", (event) => { void createPersonalProject(event); });
   $("prep-work-close").addEventListener("click", closePrepWorkModal);
   $("prep-work-cancel").addEventListener("click", closePrepWorkModal);
-  $("prep-work-modal").addEventListener("click", (event) => { if (event.target === $("prep-work-modal")) closePrepWorkModal(); });
+  $("prep-work-modal").addEventListener("click", (event) => {
+    if (event.target !== $("prep-work-modal")) return;
+    // No cerrar al clicar fuera si hay borrador: se perdían título y archivos.
+    if (prepWorkFiles.length > 0 || $("prep-work-title-input").value.trim()) return;
+    closePrepWorkModal();
+  });
   $("prep-work-form").addEventListener("submit", savePreparationWork);
   $("prep-work-destination").addEventListener("change", () => {
     const isProgram = $("prep-work-destination").value === "program";
@@ -3275,18 +3728,18 @@ async function saveGroupData(event) {
   $("repertoire-add").addEventListener("click", openPrepWorkModal);
 
   $("agenda-prev").addEventListener("click",()=>{
-    agendaCursor = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth() - 1, 1);
-    agendaSelected = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth(), 1);
+    agendaCursor = addDays(agendaCursor, -7);
+    agendaSelected = addDays(agendaSelected, -7);
     renderAgendaCalendar();
   });
   $("agenda-next").addEventListener("click",()=>{
-    agendaCursor = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth() + 1, 1);
-    agendaSelected = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth(), 1);
+    agendaCursor = addDays(agendaCursor, 7);
+    agendaSelected = addDays(agendaSelected, 7);
     renderAgendaCalendar();
   });
   $("agenda-today").addEventListener("click",()=>{
     agendaSelected = new Date();
-    agendaCursor = new Date(agendaSelected.getFullYear(), agendaSelected.getMonth(), 1);
+    agendaCursor = startOfWeek(agendaSelected);
     renderAgendaCalendar();
   });
   $("material-view-button").addEventListener("click",()=>{void loadMaterialTree($("material-view-group").value);});
@@ -3379,6 +3832,7 @@ async function saveGroupData(event) {
 
   // ===== Preparation Work Modal =====
   let prepWorkFiles = [];
+  let prepWorkEditing = null;
 
   function openPrepWorkModal() {
     let group = activeGroup();
@@ -3388,32 +3842,32 @@ async function saveGroupData(event) {
     if (!activeProjectSpace && !group) {
       // Sin espacio ni grupo no hay donde crear la obra: se explica y se ofrece
       // el alta de proyecto, en lugar de no hacer nada.
+      const text = (agendaState.groups || []).length
+        ? "Elige con qué grupo trabajas antes de añadir una obra."
+        : "Para añadir una obra sin grupo, crea primero un proyecto privado en «Mis proyectos».";
+      if (!showMessage("dash-event-message", text, "error")) alert(text);
       if ((agendaState.groups || []).length) {
         openGroupPicker();
       } else {
-        const shown = showMessage(
-          "project-message",
-          "Para añadir una obra sin grupo, crea primero un proyecto privado en «Mis proyectos».",
-          "error",
-        );
-        if (!shown) alert("Para añadir una obra sin grupo, crea primero un proyecto privado en «Mis proyectos».");
         const panel = $("dashboard-projects");
         if (panel) panel.scrollIntoView({behavior: "smooth", block: "center"});
       }
       return;
     }
 
-    // La autorización la decide el servidor al crear el trabajo: no se bloquea
-    // en el cliente (evita que un estado incompleto impida abrir el formulario).
     if (!activeProjectSpace && group && !(group.can_manage_preparation || group.can_manage)) {
       showMessage("dash-event-message", "Sólo el gestor o el director musical pueden añadir obras al grupo.", "error");
       return;
     }
+
+    // La autorización la decide el servidor al crear el trabajo: no se bloquea
+    // en el cliente (evita que un estado incompleto impida abrir el formulario).
     prepWorkFiles = [];
+    prepWorkEditing = null;
     $("prep-work-form").reset();
     $("prep-work-title").textContent = activeProjectSpace
-      ? "Añadir obra al proyecto"
-      : "Añadir obra al ensayo";
+      ? `Añadir obra a «${activeProjectSpace.name}»`
+      : `Añadir obra a «${group.name}»`;
     $("prep-work-files-list").replaceChildren();
     $("prep-work-event-wrap").classList.add("hidden");
     $("prep-work-date-wrap").classList.add("hidden");
@@ -3425,6 +3879,7 @@ async function saveGroupData(event) {
 
   function closePrepWorkModal() {
     $("prep-work-modal").classList.add("hidden");
+    prepWorkEditing = null;
   }
 
   function renderPrepWorkFileEntry(file, index) {
@@ -3436,6 +3891,18 @@ async function saveGroupData(event) {
     const partSelect = document.createElement("select");
     partSelect.className = "prep-work-file-part";
     partSelect.innerHTML = '<option value="">— Voz/Instrumento —</option>';
+    const groupSections = (activeGroup()?.sections || [])
+      .map((section) => (typeof section === "string" ? section : section.name))
+      .filter(Boolean);
+    const defaultParts = [
+      "Soprano", "Alto", "Tenor", "Bajo",
+      "Violín I", "Violín II", "Viola", "Violonchelo", "Contrabajo",
+      "Piano", "Órgano", "Flauta", "Oboe", "Clarinete", "Fagot",
+      "Trompa", "Trompeta", "Trombón", "Tuba", "Percusión", "Dirección",
+    ];
+    [...new Set([...groupSections, ...defaultParts])].forEach((label) => {
+      partSelect.append(new Option(label, label));
+    });
     if (file.part_label) partSelect.value = file.part_label;
     const purposeSelect = document.createElement("select");
     purposeSelect.className = "prep-work-file-purpose";
@@ -3513,17 +3980,22 @@ async function saveGroupData(event) {
       const workPath = activeProjectSpace
         ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works`
         : `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works`;
-      const work = await request(workPath, {
-        method: "POST",
-        body: JSON.stringify({
-          title,
-          composer,
-          destination_type,
-          event_name,
-          event_date,
-          notes,
-        }),
-      });
+      const work = await request(
+        prepWorkEditing
+          ? `${workPath}/${encodeURIComponent(prepWorkEditing.id)}`
+          : workPath,
+        {
+          method: prepWorkEditing ? "PATCH" : "POST",
+          body: JSON.stringify({
+            title,
+            composer,
+            destination_type,
+            event_name,
+            event_date,
+            notes,
+          }),
+        },
+      );
 
       if (prepWorkFiles.length > 0) {
         const form = new FormData();
@@ -3541,6 +4013,7 @@ async function saveGroupData(event) {
       showMessage("prep-work-message", "Obra añadida correctamente.", "success");
       closePrepWorkModal();
       await loadPreparationWorks();
+      if (!$("work-modal").classList.contains("hidden")) await loadWorkList();
     } catch (error) {
       showMessage("prep-work-message", error.message, "error");
     } finally {
@@ -3550,20 +4023,26 @@ async function saveGroupData(event) {
 
   async function loadPreparationWorks() {
     const group = activeGroup();
-    if (!activeProjectSpace && !group) return;
+    if (!activeProjectSpace && !group) {
+      // Sin proyecto ni grupo activo el panel no debe quedarse mudo: se
+      // explica qué falta en lugar de no hacer nada.
+      renderPreparationWorks([]);
+      return;
+    }
     try {
       const path = activeProjectSpace
         ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works`
         : `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works`;
       const works = await request(path);
-      renderPreparationWorks(works);
+      renderPreparationWorks(Array.isArray(works) ? works : []);
     } catch (error) {
+      renderPreparationWorks([]);
       showMessage("dash-event-message", error.message, "error");
     }
   }
 
   function renderPreparationWorks(works) {
-    const container = $("#dashboard-repertorio");
+    const container = $("dashboard-repertorio");
     if (!container) return;
     const emptyState = container.querySelector(".empty-state");
     const group = activeGroup();
@@ -3591,27 +4070,55 @@ async function saveGroupData(event) {
         : "Repertorio";
       const destClass = work.destination_type === "program" ? "badge-gold" : "badge-green";
       
-      card.innerHTML = `
-        <div class="prep-work-card-head">
-          <h3>${work.title}</h3>
-          ${work.composer ? `<p class="prep-work-composer">${work.composer}</p>` : ""}
-          <span class="badge ${destClass}">${destLabel}</span>
-        </div>
-        <p class="prep-work-status">Estado: ${work.status}</p>
-        ${work.notes ? `<p class="prep-work-notes">${work.notes}</p>` : ""}
-        <div class="prep-work-actions">
-          <button class="button button-outline button-small prep-work-view" data-work-id="${work.id}">Ver materiales</button>
-          ${canManagePreparation ? `<button class="button button-primary button-small prep-work-edit" data-work-id="${work.id}">Editar</button>` : ""}
-        </div>
-      `;
+      const head = document.createElement("div");
+      head.className = "prep-work-card-head";
+      const title = document.createElement("h3");
+      title.textContent = work.title || "Sin título";
+      head.append(title);
+      if (work.composer) {
+        const composer = document.createElement("p");
+        composer.className = "prep-work-composer";
+        composer.textContent = work.composer;
+        head.append(composer);
+      }
+      const badge = document.createElement("span");
+      badge.className = `badge ${destClass}`;
+      badge.textContent = destLabel;
+      head.append(badge);
+
+      const status = document.createElement("p");
+      status.className = "prep-work-status";
+      status.textContent = `Estado: ${work.status}`;
+
+      card.append(head, status);
+      if (work.notes) {
+        const notes = document.createElement("p");
+        notes.className = "prep-work-notes";
+        notes.textContent = work.notes;
+        card.append(notes);
+      }
+      const actions = document.createElement("div");
+      actions.className = "prep-work-actions";
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "button button-outline button-small prep-work-view";
+      viewBtn.dataset.workId = work.id;
+      viewBtn.textContent = "Trabajar";
+      viewBtn.addEventListener("click", () => {
+        void openWorkModalFor(work.id);
+      });
+      actions.append(viewBtn);
+      if (canManagePreparation) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "button button-primary button-small prep-work-edit";
+        editBtn.dataset.workId = work.id;
+        editBtn.textContent = "Editar";
+        editBtn.addEventListener("click", () => openPrepWorkEdit(work.id));
+        actions.append(editBtn);
+      }
+      card.append(actions);
       list.append(card);
-    });
-    
-    list.querySelectorAll(".prep-work-view").forEach(btn => {
-      btn.addEventListener("click", () => openPrepWorkDetail(btn.dataset.workId));
-    });
-    list.querySelectorAll(".prep-work-edit").forEach(btn => {
-      btn.addEventListener("click", () => openPrepWorkEdit(btn.dataset.workId));
     });
   }
 
@@ -3630,8 +4137,419 @@ async function saveGroupData(event) {
   }
 
   function openPrepWorkEdit(workId) {
-    alert("Editar obra: " + workId);
+    const work = workState.works.find((item) => item.id === workId)
+      || (workState.selected && workState.selected.id === workId ? workState.selected : null);
+    if (!work) {
+      showMessage("work-message", "No se encontró la obra. Vuelve a abrir la ventana de trabajo.", "error");
+      return;
+    }
+    openPrepWorkModal();
+    prepWorkEditing = work;
+    $("prep-work-title").textContent = `Editar «${work.title}»`;
+    $("prep-work-title-input").value = work.title || "";
+    $("prep-work-composer").value = work.composer || "";
+    $("prep-work-destination").value = work.destination_type === "program" ? "program" : "repertoire";
+    $("prep-work-event-name").value = work.event_name || "";
+    $("prep-work-event-date").value = work.event_date || "";
+    $("prep-work-notes").value = work.notes || "";
+    const isProgram = $("prep-work-destination").value === "program";
+    $("prep-work-event-wrap").classList.toggle("hidden", !isProgram);
+    $("prep-work-date-wrap").classList.toggle("hidden", !isProgram);
+    $("prep-work-save").textContent = "Guardar cambios";
+    if ($("prep-work-save").dataset.label) delete $("prep-work-save").dataset.label;
   }
+
+  // ===== Trabajar: ventana con las obras del proyecto en curso =====
+  const workState = { works: [], files: {}, selected: null, blobUrls: [] };
+
+  const WORK_FILE_KINDS = {
+    score: { label: "Partitura", icon: "♫" },
+    part: { label: "Voz", icon: "♪" },
+    midi: { label: "MIDI", icon: "🎹" },
+    audio: { label: "Audio", icon: "🔊" },
+    video: { label: "Vídeo", icon: "▶" },
+    reference: { label: "Referencia", icon: "☰" },
+    other: { label: "Archivo", icon: "☰" },
+  };
+
+  function workFileKind(file) {
+    const purpose = String(file.purpose || "").toLowerCase();
+    if (purpose && WORK_FILE_KINDS[purpose]) return purpose;
+    const name = String(file.name || file.original_name || "").toLowerCase();
+    if (name.endsWith(".pdf") || name.endsWith(".mxl") || name.endsWith(".musicxml") || name.endsWith(".xml")) return "score";
+    if (name.endsWith(".mid") || name.endsWith(".midi")) return "midi";
+    if (/\.(mp3|wav|ogg|flac|m4a)$/.test(name)) return "audio";
+    if (/\.(mp4|mov|webm|mkv)$/.test(name)) return "video";
+    return "other";
+  }
+
+  function workFileLabel(file) {
+    const kind = workFileKind(file);
+    const part = file.part_label ? ` · ${file.part_label}` : "";
+    return `${WORK_FILE_KINDS[kind].label}${part}`;
+  }
+
+  function workStorageBase(workId) {
+    if (activeProjectSpace) {
+      return `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works/${encodeURIComponent(workId)}`;
+    }
+    const group = activeGroup();
+    if (!group) return null;
+    return `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works/${encodeURIComponent(workId)}`;
+  }
+
+  function releaseWorkBlobs() {
+    workState.blobUrls.forEach((url) => { try { URL.revokeObjectURL(url); } catch (_) {} });
+    workState.blobUrls = [];
+  }
+
+  async function fetchWorkFileBlobUrl(workId, file) {
+    // Las rutas de visionado exigen token: se solicita como blob y se sirve
+    // desde memoria para que <audio>, <video> y <iframe> funcionen.
+    const base = workStorageBase(workId);
+    if (!base) throw new Error("No hay proyecto ni grupo activo.");
+    const headers = new Headers();
+    if (accessToken) headers.set("Authorization", "Bearer " + accessToken);
+    const response = await fetch(`${base}/files/${encodeURIComponent(file.file_id)}/view`, {
+      headers, credentials: "same-origin",
+    });
+    if (!response.ok) throw new Error("No se pudo abrir el archivo (" + response.status + ")");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    workState.blobUrls.push(url);
+    return url;
+  }
+
+  function workTitle() {
+    return activeProjectSpace ? activeProjectSpace.name : (activeGroup() ? activeGroup().name : "");
+  }
+
+  async function openWorkModal() {
+    let group = activeGroup();
+    if (!group && !activeProjectSpace && agendaLoaded) activateDefaultPersonalProject();
+    group = activeGroup();
+    if (!activeProjectSpace && !group) {
+      showMessage("dash-event-message", "Elige un grupo o un proyecto para trabajar sus obras.", "error");
+      return;
+    }
+    releaseWorkBlobs();
+    workState.selected = null;
+    workState.files = {};
+    $("work-modal-subtitle").textContent = `Obras de «${workTitle()}»: partitura, voces, MIDI y vídeo.`;
+    $("work-message").textContent = "";
+    $("work-player").classList.add("hidden");
+    const hint = document.createElement("div");
+    hint.className = "work-empty";
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "♪";
+    const text = document.createElement("p");
+    text.textContent = "Elige una obra a la izquierda para ver su partitura y escuchar sus voces.";
+    hint.append(icon, text);
+    $("work-stage").replaceChildren(hint);
+    $("work-modal").classList.remove("hidden");
+    await loadWorkList();
+  }
+
+  function closeWorkModal() {
+    $("work-modal").classList.add("hidden");
+    releaseWorkBlobs();
+    $("work-stage").replaceChildren();
+    $("work-player").replaceChildren();
+  }
+
+  async function loadWorkList() {
+    const list = $("work-list");
+    list.replaceChildren();
+    if (!activeProjectSpace && !activeGroup()) {
+      const missing = document.createElement("p");
+      missing.className = "work-list-empty";
+      missing.textContent = "No hay proyecto ni grupo activo.";
+      list.append(missing);
+      return;
+    }
+    try {
+      const path = activeProjectSpace
+        ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works`
+        : `/api/v1/groups/${encodeURIComponent(activeGroup().id)}/preparation-works`;
+      const works = await request(path);
+      workState.works = Array.isArray(works) ? works : [];
+    } catch (error) {
+      showMessage("work-message", error.message, "error");
+      workState.works = [];
+    }
+    if (!workState.works.length) {
+      const empty = document.createElement("p");
+      empty.className = "work-list-empty";
+      empty.textContent = "Todavía no hay obras en este proyecto. Usa «Añadir obra».";
+      list.append(empty);
+      return;
+    }
+    workState.works.forEach((work) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "work-item";
+      button.dataset.workId = work.id;
+      const title = document.createElement("strong");
+      title.textContent = work.title || "Sin título";
+      const meta = document.createElement("small");
+      meta.textContent = [
+        work.composer || "Autor sin indicar",
+        work.destination_type === "program" ? (work.event_name || "Programa") : "Repertorio",
+      ].join(" · ");
+      button.append(title, meta);
+      button.addEventListener("click", () => { void selectWork(work); });
+      list.append(button);
+    });
+  }
+
+  async function loadWorkFiles(work) {
+    if (workState.files[work.id]) return workState.files[work.id];
+    const base = workStorageBase(work.id);
+    if (!base) return [];
+    const files = await request(`${base}/files`);
+    const list = Array.isArray(files) ? files : [];
+    workState.files[work.id] = list;
+    return list;
+  }
+
+  function availableWorkActions(files) {
+    const actions = { partitura: [], voces: [], midi: [], audio: [], video: [] };
+    files.forEach((file) => {
+      const kind = workFileKind(file);
+      if (kind === "score") actions.partitura.push(file);
+      else if (kind === "part") actions.voces.push(file);
+      else if (kind === "midi") actions.midi.push(file);
+      else if (kind === "audio") actions.audio.push(file);
+      else if (kind === "video") actions.video.push(file);
+    });
+    return actions;
+  }
+
+  function workActionButton(label, onClick, disabled) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button button-outline button-small";
+    button.textContent = label;
+    button.disabled = Boolean(disabled);
+    if (!disabled) button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function renderWorkPlayer(work) {
+    const player = $("work-player");
+    player.replaceChildren();
+    player.classList.remove("hidden");
+    if (!work.files.length) {
+      const note = document.createElement("p");
+      note.className = "work-player-empty";
+      note.textContent = "Esta obra no tiene archivos adjuntos todavía.";
+      player.append(note);
+      return;
+    }
+    const groups = availableWorkActions(work.files);
+    const audioKinds = [
+      { key: "voces", label: "Voces" },
+      { key: "midi", label: "MIDI" },
+      { key: "audio", label: "Audio" },
+    ].filter((item) => groups[item.key].length);
+
+    if (groups.partitura.length) {
+      const toolbar = document.createElement("div");
+      toolbar.className = "work-player-track";
+      const label = document.createElement("span");
+      label.className = "work-player-label";
+      label.textContent = "Partitura";
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Partitura a mostrar");
+      groups.partitura.forEach((file) => select.append(new Option(file.name || file.original_name || "Partitura", file.file_id)));
+      select.addEventListener("change", () => {
+        const file = groups.partitura.find((item) => item.file_id === select.value);
+        if (file) void showPartitura(work, file);
+      });
+      const download = workActionButton("Descargar", () => {
+        const file = groups.partitura.find((item) => item.file_id === select.value);
+        if (file) void downloadWorkFile(work, file);
+      });
+      toolbar.append(label, select, download);
+      player.append(toolbar);
+    }
+
+    audioKinds.forEach((item) => {
+      const track = document.createElement("div");
+      track.className = "work-player-track";
+      const label = document.createElement("span");
+      label.className = "work-player-label";
+      label.textContent = `Escuchar ${item.label.toLowerCase()}`;
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", `Archivo de ${item.label}`);
+      groups[item.key].forEach((file) => {
+        select.append(new Option(file.part_label ? `${file.part_label} · ${file.name || ""}` : (file.name || "Archivo"), file.file_id));
+      });
+      const play = workActionButton("Escuchar", () => {
+        const file = groups[item.key].find((entry) => entry.file_id === select.value);
+        if (file) void playWorkAudio(work, file, `${item.label}${file.part_label ? " · " + file.part_label : ""}`);
+      });
+      track.append(label, select, play);
+      player.append(track);
+    });
+
+    if (groups.video.length) {
+      const track = document.createElement("div");
+      track.className = "work-player-track";
+      const label = document.createElement("span");
+      label.className = "work-player-label";
+      label.textContent = "Vídeo";
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Vídeo completo");
+      groups.video.forEach((file) => select.append(new Option(file.name || "Vídeo", file.file_id)));
+      const open = workActionButton("Ver vídeo completo", () => {
+        const file = groups.video.find((entry) => entry.file_id === select.value);
+        if (file) void openWorkVideo(work, file);
+      });
+      track.append(label, select, open);
+      player.append(track);
+    }
+
+    // Reproductor de audio fijo: la voz y el MIDI se pueden escuchar mientras
+    // se ve la partitura (el audio convive con el visor en la misma pantalla).
+    const audio = document.createElement("audio");
+    audio.id = "work-audio";
+    audio.controls = true;
+    audio.preload = "none";
+    audio.className = "work-audio";
+    player.append(audio);
+  }
+
+  async function showPartitura(work, file) {
+    const stage = $("work-stage");
+    stage.replaceChildren();
+    const loading = document.createElement("div");
+    loading.className = "work-empty";
+    loading.textContent = "Cargando partitura…";
+    stage.append(loading);
+    try {
+      const url = await fetchWorkFileBlobUrl(work.id, file);
+      stage.replaceChildren();
+      const name = String(file.name || file.original_name || "").toLowerCase();
+      if (name.endsWith(".pdf")) {
+        const frame = document.createElement("iframe");
+        frame.className = "work-frame";
+        frame.title = file.name || "Partitura";
+        frame.src = url;
+        stage.append(frame);
+      } else {
+        // MusicXML/MXL: el navegador no lo renderiza; se ofrece descarga.
+        const box = document.createElement("div");
+        box.className = "work-empty";
+        const text = document.createElement("p");
+        text.textContent = `${file.name || "Partitura"} es un archivo MusicXML: descárgalo para abrirlo en tu editor.`;
+        box.append(text, workActionButton("Descargar partitura", () => { void downloadWorkFile(work, file); }));
+        stage.append(box);
+      }
+    } catch (error) {
+      stage.replaceChildren();
+      const box = document.createElement("div");
+      box.className = "work-empty";
+      box.textContent = error.message;
+      stage.append(box);
+    }
+  }
+
+  async function playWorkAudio(work, file, label) {
+    const audio = $("work-audio");
+    if (!audio) return;
+    showMessage("work-message", `Cargando ${label}…`);
+    try {
+      const url = await fetchWorkFileBlobUrl(work.id, file);
+      audio.src = url;
+      await audio.play();
+      showMessage("work-message", `Escuchando ${label}.`, "success");
+    } catch (error) {
+      showMessage("work-message", error.message, "error");
+    }
+  }
+
+  async function openWorkVideo(work, file) {
+    const body = $("video-body");
+    body.replaceChildren();
+    $("video-modal-title").textContent = work.title ? `${work.title} · vídeo` : "Vídeo";
+    $("video-modal").classList.remove("hidden");
+    body.textContent = "Cargando vídeo…";
+    try {
+      const url = await fetchWorkFileBlobUrl(work.id, file);
+      body.replaceChildren();
+      const video = document.createElement("video");
+      video.controls = true;
+      video.autoplay = true;
+      video.className = "work-video";
+      video.src = url;
+      body.append(video);
+    } catch (error) {
+      body.textContent = error.message;
+    }
+  }
+
+  async function downloadWorkFile(work, file) {
+    const base = workStorageBase(work.id);
+    if (!base) return;
+    try {
+      await downloadBlob(`${base}/files/${encodeURIComponent(file.file_id)}/download`, file.name || "archivo");
+    } catch (error) {
+      showMessage("work-message", error.message, "error");
+    }
+  }
+
+  async function selectWork(work) {
+    workState.selected = work;
+    Array.from($("work-list").querySelectorAll(".work-item")).forEach((item) => {
+      item.classList.toggle("active", item.dataset.workId === work.id);
+    });
+    $("work-message").textContent = "";
+    $("work-stage").replaceChildren();
+    const loading = document.createElement("div");
+    loading.className = "work-empty";
+    loading.textContent = "Cargando obra…";
+    $("work-stage").append(loading);
+    try {
+      const files = await loadWorkFiles(work);
+      work.files = files || [];
+      renderWorkPlayer(work);
+      const scores = availableWorkActions(work.files).partitura;
+      if (scores.length) {
+        await showPartitura(work, scores[0]);
+      } else {
+        const box = document.createElement("div");
+        box.className = "work-empty";
+        box.innerHTML = '<span aria-hidden="true">♪</span><p>Esta obra no tiene partitura adjunta. Puedes escuchar sus voces o su MIDI.</p>';
+        $("work-stage").replaceChildren(box);
+      }
+    } catch (error) {
+      $("work-stage").replaceChildren();
+      showMessage("work-message", error.message, "error");
+    }
+  }
+
+  async function openWorkModalFor(workId) {
+    await openWorkModal();
+    const work = workState.works.find((item) => item.id === workId);
+    if (work) void selectWork(work);
+  }
+
+  $("repertoire-work").addEventListener("click", () => { void openWorkModal(); });
+  $("work-close").addEventListener("click", closeWorkModal);
+  $("work-modal").addEventListener("click", (event) => {
+    if (event.target === $("work-modal")) closeWorkModal();
+  });
+  $("video-close").addEventListener("click", () => {
+    const video = $("video-body").querySelector("video");
+    if (video) video.pause();
+    $("video-body").replaceChildren();
+    $("video-modal").classList.add("hidden");
+  });
+  $("video-modal").addEventListener("click", (event) => {
+    if (event.target === $("video-modal")) $("video-close").click();
+  });
 
 
   $("logout-button").addEventListener("click",async()=>{
@@ -3643,14 +4561,16 @@ async function saveGroupData(event) {
   const handoffRefresh = query.get("refresh_token") || "";
   const hashToken = new URLSearchParams(location.hash.replace(/^#/, "")).get("access_token");
   if (handoffToken) {
+    clearOidcAutoAt();
     history.replaceState(null, "", location.pathname + location.hash);
     void completeHandoff(handoffToken, handoffRefresh);
   } else if (hashToken) {
+    clearOidcAutoAt();
     history.replaceState(null, "", location.pathname + location.search);
     void completeOidc(hashToken);
   } else {
     refreshSession().then(async(ok)=>{
-      if(!ok)return;
+      if(!ok){maybeAutoOidc();return;}
       try{const profile=await request("/api/v1/auth/me",{},false);if(profile.onboarding && profile.onboarding.required){showMessage("login-error","Completa primero el alta de tu cuenta OSAP.","error");return;}showWorkspace(profile.nickname || profile.email || profile.user_id, profile);}
       catch(_){accessToken=null;}
     });

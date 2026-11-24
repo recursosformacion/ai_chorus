@@ -207,7 +207,7 @@ class EventBody(BaseModel):
     ends_at: str | None = Field(default=None, max_length=64)
     location: str | None = Field(default=None, max_length=300)
     notes: str | None = Field(default=None, max_length=4000)
-    recurrence: Literal["none", "daily", "monthly"] = "none"
+    recurrence: Literal["none", "daily", "weekly", "monthly"] = "none"
     recurrence_until: str | None = Field(default=None, max_length=64)
     edit_scope: Literal["single", "series"] = "single"
 
@@ -796,7 +796,12 @@ def _occurrence_times(
     cursor = start
     while cursor <= limit and len(rows) < 400:
         rows.append((cursor.isoformat(), (cursor + duration).isoformat()))
-        cursor = cursor + timedelta(days=1) if recurrence == "daily" else _add_months(cursor, 1)
+        if recurrence == "daily":
+            cursor = cursor + timedelta(days=1)
+        elif recurrence == "weekly":
+            cursor = cursor + timedelta(days=7)
+        else:
+            cursor = _add_months(cursor, 1)
     if not rows:
         raise ValueError("recurrence produces no occurrences")
     return rows
@@ -1405,7 +1410,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         initialise_database(cfg)
         yield
 
-    app = FastAPI(title="Chorus API", version="0.2.2", lifespan=lifespan)
+    app = FastAPI(title="Chorus API", version="0.16.4", lifespan=lifespan)
     # Cliente de identidad M2M (osap-auth es la fuente única de identidad).
     app.state.identity_client = IdentityClient(
         cfg.auth_base_url,
@@ -6017,10 +6022,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         return f"pw-{work_id}"
 
-    def _stream_stored_file(row: dict[str, Any], download_name: str) -> Response:
+    def _stream_stored_file(row: dict[str, Any], download_name: str,
+                            inline: bool = False, request: Request | None = None) -> Response:
         """Sirve un archivo a partir de su registro en ``files``.
 
         La autorización se comprueba siempre antes de llamar aquí.
+        Con ``inline`` se usa como medio para verlo o escucharlo en el
+        navegador (y se admite Range para audio y vídeo); por defecto se
+        descarga, que es el comportamiento histórico.
         """
         pointer = str(row["storage_pointer"] or "")
         if not pointer:
@@ -6040,10 +6049,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="File not found")
 
         mime_type = row["mime_type"] if "mime_type" in row.keys() else None
+        mime_type = mime_type or "application/octet-stream"
+        if not inline:
+            return Response(
+                content=resolved.read_bytes(),
+                media_type=mime_type,
+                headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+            )
+
+        size = resolved.stat().st_size
+        range_header = request.headers.get("range") if request is not None else None
+        if range_header:
+            match = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
+            if match:
+                start_raw, end_raw = match.groups()
+                start = int(start_raw) if start_raw else 0
+                end = int(end_raw) if end_raw else size - 1
+                end = min(end, size - 1)
+                if start > end:
+                    raise HTTPException(status_code=416, detail="Invalid range")
+                with resolved.open("rb") as handle:
+                    handle.seek(start)
+                    chunk = handle.read(end - start + 1)
+                return Response(
+                    content=chunk,
+                    status_code=206,
+                    media_type=mime_type,
+                    headers={
+                        "Content-Disposition": "inline",
+                        "Accept-Ranges": "bytes",
+                        "Content-Range": f"bytes {start}-{end}/{size}",
+                        "Content-Length": str(len(chunk)),
+                    },
+                )
         return Response(
             content=resolved.read_bytes(),
-            media_type=mime_type or "application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+            media_type=mime_type,
+            headers={"Content-Disposition": "inline", "Accept-Ranges": "bytes"},
         )
 
     def _ensure_prep_file_container(conn, work: dict[str, Any], user_id: str) -> str:
@@ -6197,7 +6239,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def _stream_prep_file(conn, space: dict[str, Any], work_id: str, user_id: str,
                           profile: dict[str, Any], *, file_id: str | None = None,
-                          file_name: str | None = None) -> Response:
+                          file_name: str | None = None,
+                          inline: bool = False,
+                          request: Request | None = None) -> Response:
         """Descarga un archivo de una preparación revalidando la autorización.
 
         Se usa tanto por id estable (ruta canónica) como por nombre (ruta
@@ -6237,7 +6281,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resource_section_id=row["resource_section_id"],
         ):
             raise HTTPException(status_code=403, detail="Access denied")
-        return _stream_stored_file(row, download_name=row["name"])
+        return _stream_stored_file(
+            row, download_name=row["name"], inline=inline, request=request
+        )
 
     @app.post("/api/v1/groups/{group_id}/preparation-works/{work_id}/files", status_code=201)
     async def upload_preparation_files(
@@ -6283,7 +6329,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                 part_info = parts_list[i] if i < len(parts_list) else {}
                 purpose = part_info.get("purpose") or "other"
-                if purpose not in ("score", "part", "audio", "video", "other"):
+                if purpose not in (
+                    "score", "part", "audio", "video", "midi", "reference", "other"
+                ):
                     purpose = "other"
                 dto = _register_prep_file(
                     conn, space, work, user_id,
@@ -6340,7 +6388,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                 part_info = parts_list[i] if i < len(parts_list) else {}
                 purpose = part_info.get("purpose") or "other"
-                if purpose not in ("score", "part", "audio", "video", "other"):
+                if purpose not in (
+                    "score", "part", "audio", "video", "midi", "reference", "other"
+                ):
                     purpose = "other"
                 uploaded.append(_register_prep_file(
                     conn, space, work, user_id,
@@ -6418,6 +6468,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _require_prep_work(conn, space_id, work_id)
             return _stream_prep_file(
                 conn, space, work_id, user_id, profile, file_id=file_id
+            )
+
+
+    @app.get("/api/v1/spaces/{space_id}/preparation-works/{work_id}/files/{file_id}/view")
+    def view_prep_file_by_id(
+        space_id: str,
+        work_id: str,
+        file_id: str,
+        request: Request,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> Response:
+        """Abre un archivo del trabajo en el navegador (partitura, audio, vídeo).
+
+        Misma autorización que la descarga, pero servido en línea y con
+        soporte de Range para que el reproductor pueda avanzar y rebobinar.
+        """
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            space = _require_space(conn, space_id)
+            if not _can_view_space(conn, space_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Access denied")
+            _require_prep_work(conn, space_id, work_id)
+            return _stream_prep_file(
+                conn, space, work_id, user_id, profile,
+                file_id=file_id, inline=True, request=request,
+            )
+
+
+    @app.get("/api/v1/groups/{group_id}/preparation-works/{work_id}/files/{file_id}/view")
+    def view_prep_file_by_id_group(
+        group_id: str,
+        work_id: str,
+        file_id: str,
+        request: Request,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> Response:
+        """Igual que la ruta por espacio, para la ruta histórica por grupo."""
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            space = _group_space(conn, group_id)
+            if space is None:
+                raise HTTPException(status_code=404, detail="Group not found")
+            if not _can_view_space(conn, space["id"], user_id, profile):
+                raise HTTPException(status_code=403, detail="Access denied")
+            _require_prep_work(conn, space["id"], work_id)
+            return _stream_prep_file(
+                conn, space, work_id, user_id, profile,
+                file_id=file_id, inline=True, request=request,
             )
 
 
