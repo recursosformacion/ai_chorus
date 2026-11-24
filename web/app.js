@@ -4598,6 +4598,20 @@ async function saveGroupData(event) {
     history.replaceState(null, "", location.pathname + location.search);
     void completeOidc(hashToken);
   } else {
+    const local = query.get("local") === "1";
+    const hasChorusSession = document.cookie
+      .split("; ")
+      .some((part) => part.startsWith("chorus_oidc=1"));
+    if (!hasChorusSession) {
+      // Migración: descartar cookies heredadas del handoff que compartía el
+      // refresh de OSAP. La sesión válida de Chorus se crea por OIDC.
+      document.cookie = "chorus_refresh=; Max-Age=0; path=/api/v1/auth";
+      if (!local) {
+        clearOidcAutoAt();
+        maybeAutoOidc();
+        return;
+      }
+    }
     refreshSession().then(async(ok)=>{
       if(!ok){maybeAutoOidc();return;}
       try{const profile=await request("/api/v1/auth/me",{},false);if(profile.onboarding && profile.onboarding.required){showMessage("login-error","Completa primero el alta de tu cuenta OSAP.","error");return;}showWorkspace(profile.nickname || profile.email || profile.user_id, profile);}

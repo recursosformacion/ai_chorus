@@ -1454,7 +1454,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         initialise_database(cfg)
         yield
 
-    app = FastAPI(title="Chorus API", version="0.16.6", lifespan=lifespan)
+    app = FastAPI(title="Chorus API", version="0.16.7", lifespan=lifespan)
     # Cliente de identidad M2M (osap-auth es la fuente única de identidad).
     app.state.identity_client = IdentityClient(
         cfg.auth_base_url,
@@ -1720,6 +1720,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.set_cookie(
             "chorus_refresh", refresh_token, httponly=True, secure=cfg.secure_cookies,
             samesite="lax", path="/api/v1/auth", max_age=30 * 24 * 60 * 60,
+        )
+        response.set_cookie(
+            "chorus_oidc", "1", secure=cfg.secure_cookies, samesite="lax",
+            path="/", max_age=30 * 24 * 60 * 60,
         )
         result = {k: doc[k] for k in ("access_token", "user_id", "roles", "email_verified") if k in doc}
         result["onboarding"] = profile.get("onboarding")
@@ -2028,6 +2032,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "chorus_refresh", refresh_token, httponly=True, secure=cfg.secure_cookies,
                 samesite="lax", path="/api/v1/auth", max_age=30 * 24 * 60 * 60,
             )
+        # Marca una sesión creada por OIDC en Chorus (no heredada de OSAP).
+        response.set_cookie(
+            "chorus_oidc", "1", secure=cfg.secure_cookies, samesite="lax",
+            path="/", max_age=30 * 24 * 60 * 60,
+        )
         return response
 
     @app.post("/api/v1/auth/logout", status_code=204)
@@ -2036,6 +2045,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token = authorization[7:].strip() if authorization else ""
         auth_call("POST", "/auth/logout", token=token)
         response.delete_cookie("chorus_refresh", path="/api/v1/auth")
+        response.delete_cookie("chorus_oidc", path="/")
         response.status_code = 204
         return response
 
