@@ -62,6 +62,7 @@ MIGRATIONS = [
     "041_consolidate_spaces.sql",
     "042_personal_projects.sql",
     "043_prep_file_purpose_midi.sql",
+    "044_prep_file_purpose_lyrics.sql",
 ]
 REQUIRED_TABLES = {
     "works", "resources", "files", "creation_drafts", "editor_source_tokens",

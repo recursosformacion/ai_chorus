@@ -562,4 +562,8 @@
 .group-picker-section{margin:6px 0 0;padding:0 4px;font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:#8b9a8e;font-weight:700}
 .group-picker-list .muted{padding:4px 4px 10px}
 .library-below{margin-top:26px}
+.day.outside-month{opacity:.38}
+.prep-work-panel{max-height:92vh}
+.prep-work-form{flex:1;overflow-y:auto;min-height:0;padding:0 24px 20px}
+.prep-work-form>.event-actions{position:sticky;bottom:0;background:#fffdf8;border-top:1px solid #ece5d8;padding:12px 0 2px;z-index:2}
 @media (max-width:760px){.work-switch{max-width:42vw;font-size:12.5px}}

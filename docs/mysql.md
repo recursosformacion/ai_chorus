@@ -52,6 +52,7 @@ $env:CHORUS_DATABASE_URL = "mysql+pymysql://usuario:password@127.0.0.1:3306/osap
 | `migrations/mysql/032_create_activity_log.sql` | **Nueva**: `activity_log` (57 registros desde amigos_events operacionales). |
 | `migrations/mysql/033_add_group_role_refs_to_members.sql` | **Nueva**: `group_members.group_admin_role_id`, `group_musical_role_id` + FKs. |
 | `migrations/mysql/043_prep_file_purpose_midi.sql` | **Nueva (0.16)**: amplía `preparation_work_files.purpose` con `midi` y `reference`, para no guardar los MIDI como `other`. |
+| `migrations/mysql/044_prep_file_purpose_lyrics.sql` | **Nueva (0.16.6)**: añade `lyrics` («Letra») al enum de tipo de archivo. |
 
 **NOTA:** No existe `009_legacy_baseline.sql` como archivo SQL. El reconocimiento de instalaciones legacy es una operación Python (`_register_legacy_baseline_recognition` en `app/db.py`).
 
@@ -189,3 +190,5 @@ python scripts/upgrade_prod_db.py `
 - El cliente M2M de Chorus se configura en `[auth]` (`m2m_client_id`, `m2m_client_secret`,
   `m2m_scope`, `m2m_audience`) y se reconcilia con
   `osap-auth/scripts/provision_service_client.py`.
+- `python scripts/backfill_group_defaults.py` rellena cargos, roles musicales y secciones
+  por defecto en grupos creados antes del catálogo (idempotente).

@@ -377,7 +377,7 @@ def _apply_patch_fields(
 
 class PreparationFileBody(BaseModel):
     part_label: str | None = Field(default=None, max_length=191)
-    purpose: Literal["score", "part", "midi", "audio", "video", "reference", "other"] | None = None
+    purpose: Literal["score", "part", "lyrics", "midi", "audio", "video", "reference", "other"] | None = None
 
 
 class MessageReplyBody(BaseModel):
@@ -434,7 +434,7 @@ class PreparationWorkItemUpdateBody(BaseModel):
 # ===== Preparation work files models =====
 class PreparationWorkFileBody(BaseModel):
     file_id: str = Field(min_length=1, max_length=191)
-    purpose: Literal["score", "part", "audio", "video", "other"] = "other"
+    purpose: Literal["score", "part", "lyrics", "audio", "video", "other"] = "other"
     sort_order: int = Field(default=0, ge=0)
 
 
@@ -918,6 +918,50 @@ def _group_dto(
         "repertoire": _parse_json(row["repertoire"]),
         "venues": _parse_json(row["venues"]),
     }
+
+
+def _seed_group_defaults(conn, group_id: str, now: str) -> None:
+    """Crea cargos, roles musicales y secciones mínimas para un grupo.
+
+    Es idempotente: no duplica nada si el grupo ya tiene filas. Los grupos
+    creados antes de existir el catálogo necesitan este relleno para que los
+    selects de «Miembros y roles» tengan opciones.
+    """
+    roles = [
+        ("admin", "presidente", "Presidente/a", 10),
+        ("admin", "secretaria", "Secretario/a", 20),
+        ("admin", "tesoreria", "Tesorero/a", 30),
+        ("admin", "vocal", "Vocal", 40),
+        ("musical", "direccion", "Director/a", 10),
+        ("musical", "subdireccion", "Subdirector/a", 20),
+        ("musical", "preparacion", "Preparador/a", 30),
+        ("musical", "piano", "Pianista", 40),
+    ]
+    if conn.execute(
+        "SELECT 1 FROM group_roles WHERE group_id = ? LIMIT 1", (group_id,)
+    ).fetchone() is None:
+        for scope, code, name, sort_order in roles:
+            conn.execute(
+                "INSERT INTO group_roles "
+                "(id, legacy_id, group_id, scope, code, name, parent_id, sort_order, active, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,NULL,?,1,?,?)",
+                (
+                    uuid.uuid4().hex, f"{group_id}:{scope}:{code}", group_id,
+                    scope, code, name, sort_order, now, now,
+                ),
+            )
+    sections = [("soprano", "Soprano", 10), ("alto", "Alto", 20),
+                ("tenor", "Tenor", 30), ("bajo", "Bajo", 40)]
+    if conn.execute(
+        "SELECT 1 FROM group_sections WHERE group_id = ? LIMIT 1", (group_id,)
+    ).fetchone() is None:
+        for code, name, sort_order in sections:
+            conn.execute(
+                "INSERT INTO group_sections "
+                "(id, group_id, code, name, scope, parent_id, sort_order, active, created_at, updated_at) "
+                "VALUES (?,?,?,?,'section',NULL,?,1,?,?)",
+                (uuid.uuid4().hex, group_id, code, name, sort_order, now, now),
+            )
 
 
 def _slugify(value: str) -> str:
@@ -1410,7 +1454,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         initialise_database(cfg)
         yield
 
-    app = FastAPI(title="Chorus API", version="0.16.4", lifespan=lifespan)
+    app = FastAPI(title="Chorus API", version="0.16.6", lifespan=lifespan)
     # Cliente de identidad M2M (osap-auth es la fuente única de identidad).
     app.state.identity_client = IdentityClient(
         cfg.auth_base_url,
@@ -1692,12 +1736,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             secure=cfg.secure_cookies, samesite="lax", path="/api/v1",
             max_age=15 * 60,
         )
-        if body.refresh_token:
-            response.set_cookie(
-                "chorus_refresh", body.refresh_token, httponly=True,
-                secure=cfg.secure_cookies, samesite="lax", path="/api/v1/auth",
-                max_age=30 * 24 * 60 * 60,
-            )
+        # No se comparte el refresh token de OSAP: lo rota OSAP y reutilizarlo
+        # aquí dispararía la detección de reuso de osap-auth. Chorus obtiene su
+        # propia sesión (refresh independiente) mediante el flujo OIDC; se
+        # invalida cualquier cookie heredada de un handoff anterior.
+        response.delete_cookie("chorus_refresh", path="/api/v1/auth")
         result = {
             "access_token": body.access_token,
             "user_id": profile.get("user_id"),
@@ -1741,9 +1784,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             profile["avatar_url"] = f"/api/v1/auth/users/{user_id}/avatar"
         return profile
 
+    def _profile_memberships(profile: dict[str, Any]) -> list[dict[str, Any]]:
+        """Pertenencias reales del usuario en los grupos de Chorus."""
+        user_id = str(profile.get("user_id") or "")
+        if not user_id:
+            return []
+        with _connect(cfg) as conn:
+            rows = conn.execute(
+                """
+                SELECT g.id AS group_id, g.name AS group_name, g.kind AS kind,
+                       gm.role AS role, gm.status AS status, gm.joined_at AS joined_at
+                FROM group_members gm
+                JOIN groups g ON g.id = gm.group_id
+                WHERE LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) =
+                      LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))
+                ORDER BY g.name
+                """,
+                (user_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     @app.get("/api/v1/auth/me")
     def me(authorization: str | None = Header(default=None)) -> Any:
-        return local_avatar(profile_from_authorization(authorization))
+        profile = profile_from_authorization(authorization)
+        profile["memberships"] = _profile_memberships(profile)
+        return local_avatar(profile)
 
     @app.patch("/api/v1/auth/me")
     def update_my_profile(
@@ -2452,6 +2517,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "VALUES (?,?,?,'manager','active',?,?,?)",
                 (uuid.uuid4().hex, group_id, user_id, str(profile.get("name") or profile.get("nickname") or ""), now, now),
             )
+            _seed_group_defaults(conn, group_id, now)
             row = conn.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
         return _group_dto(row, "manager", True)
 
@@ -6330,7 +6396,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 part_info = parts_list[i] if i < len(parts_list) else {}
                 purpose = part_info.get("purpose") or "other"
                 if purpose not in (
-                    "score", "part", "audio", "video", "midi", "reference", "other"
+                    "score", "part", "lyrics", "audio", "video", "midi", "reference", "other"
                 ):
                     purpose = "other"
                 dto = _register_prep_file(
@@ -6389,7 +6455,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 part_info = parts_list[i] if i < len(parts_list) else {}
                 purpose = part_info.get("purpose") or "other"
                 if purpose not in (
-                    "score", "part", "audio", "video", "midi", "reference", "other"
+                    "score", "part", "lyrics", "audio", "video", "midi", "reference", "other"
                 ):
                     purpose = "other"
                 uploaded.append(_register_prep_file(

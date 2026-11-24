@@ -67,6 +67,7 @@
     });
   }
   let accessToken = null;
+  let sessionRefreshTimer = null;
   let currentDraft = null;
   let lastResults = [];
   let profileAvatarUrl = null;
@@ -142,6 +143,8 @@
     if (response.status === 401 && retry && path !== "/api/v1/auth/refresh" && path !== "/api/v1/auth/login") {
       const refreshed = await refreshSession();
       if (refreshed) return request(path, options, false);
+      clearOidcAutoAt();
+      maybeAutoOidc();
     }
     if (!response.ok) {
       let detail = "Error " + response.status;
@@ -169,6 +172,16 @@
     anchor.remove();
     URL.revokeObjectURL(url);
   }
+  function scheduleSessionRefresh() {
+    if (sessionRefreshTimer) clearTimeout(sessionRefreshTimer);
+    sessionRefreshTimer = setTimeout(async () => {
+      const ok = await refreshSession();
+      if (!ok) {
+        clearOidcAutoAt();
+        maybeAutoOidc();
+      }
+    }, 10 * 60 * 1000);
+  }
   async function refreshSession() {
     try {
       const response = await fetch("/api/v1/auth/refresh", {method:"POST", credentials:"same-origin"});
@@ -176,6 +189,7 @@
       const data = await response.json();
       accessToken = data.access_token;
       if (data.onboarding && data.onboarding.required) throw new Error("Tu cuenta necesita completar el alta de OSAP antes de utilizar Chorus.");
+      scheduleSessionRefresh();
       return true;
     } catch (error) {
       accessToken = null;
@@ -2187,11 +2201,20 @@ async function saveGroupData(event) {
     return `Semana del ${fmt.format(start)} al ${fmt.format(end)}`;
   }
 
+  function agendaMonthLabel(date) {
+    return new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric" }).format(date);
+  }
+
+  function agendaMonthStart(date) {
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  }
+
   function renderAgendaCalendar() {
     const calendar = $("agenda-calendar");
     if (!calendar) return;
-    const start = startOfWeek(agendaCursor);
-    $("agenda-month").textContent = agendaWeekLabel(start);
+    const monthStart = agendaMonthStart(agendaCursor);
+    const gridStart = startOfWeek(monthStart);
+    $("agenda-month").textContent = agendaMonthLabel(monthStart);
     calendar.replaceChildren();
     ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].forEach((day) => {
       const cell = document.createElement("div");
@@ -2201,11 +2224,12 @@ async function saveGroupData(event) {
     });
     const events = (agendaState.events || []).filter(eventMatchesFilter);
     const todayKey = new Date().toDateString();
-    for (let index = 0; index < 7; index += 1) {
-      const date = addDays(start, index);
+    for (let index = 0; index < 42; index += 1) {
+      const date = addDays(gridStart, index);
       const cell = document.createElement("button");
       cell.type = "button";
       cell.className = "day";
+      if (date.getMonth() !== monthStart.getMonth()) cell.classList.add("outside-month");
       if (date.toDateString() === agendaSelected.toDateString()) cell.classList.add("selected");
       if (date.toDateString() === todayKey) cell.classList.add("today");
       const number = document.createElement("span");
@@ -2227,14 +2251,14 @@ async function saveGroupData(event) {
         clearTimeout(agendaDayClickTimer);
         agendaDayClickTimer = setTimeout(() => {
           agendaSelected = date;
-          agendaCursor = start;
+          agendaCursor = agendaMonthStart(date);
           renderAgendaCalendar();
         }, 220);
       });
       cell.addEventListener("dblclick", () => {
         clearTimeout(agendaDayClickTimer);
         agendaSelected = date;
-        agendaCursor = start;
+        agendaCursor = agendaMonthStart(date);
         renderAgendaCalendar();
         void openEventForm();
       });
@@ -2252,9 +2276,9 @@ async function saveGroupData(event) {
     const container = $("agenda-day-events");
     if (!container) return;
     container.replaceChildren();
-    const start = startOfWeek(agendaCursor);
-    const end = addDays(start, 7);
-    $("agenda-day-title").textContent = agendaWeekLabel(start);
+    const start = agendaMonthStart(agendaCursor);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    $("agenda-day-title").textContent = `Eventos de ${agendaMonthLabel(start)}`;
     const rows = (agendaState.events || [])
       .filter(eventMatchesFilter)
       .filter((event) => {
@@ -2270,7 +2294,7 @@ async function saveGroupData(event) {
       icon.setAttribute("aria-hidden", "true");
       icon.textContent = "▦";
       const text = document.createElement("p");
-      text.textContent = "No hay eventos esta semana.";
+      text.textContent = "No hay eventos este mes.";
       empty.append(icon, text);
       container.append(empty);
       return;
@@ -2280,7 +2304,7 @@ async function saveGroupData(event) {
 
   function openAgendaModal() {
     agendaSelected = new Date();
-    agendaCursor = startOfWeek(agendaSelected);
+    agendaCursor = agendaMonthStart(agendaSelected);
     if (!agendaFilter) agendaFilter = activeGroupId || "all";
     $("agenda-modal").classList.remove("hidden");
     renderAgendaFilters();
@@ -2590,11 +2614,11 @@ async function saveGroupData(event) {
     markOidcAutoAt();
     void startOidcRedirect();
   }
-  async function completeHandoff(token, refreshToken) {
+  async function completeHandoff(token) {
     try {
       const data = await request("/api/v1/auth/handoff", {
         method: "POST",
-        body: JSON.stringify({ access_token: token, refresh_token: refreshToken || null }),
+        body: JSON.stringify({ access_token: token }),
       }, false);
       accessToken = data.access_token;
       if (data.onboarding && data.onboarding.required) {
@@ -2603,6 +2627,7 @@ async function saveGroupData(event) {
       }
       const profile = await request("/api/v1/auth/me", {}, false);
       showWorkspace(profile.nickname || profile.name || profile.email || profile.user_id, profile);
+      scheduleSessionRefresh();
     } catch (error) {
       accessToken = null;
       showMessage("login-error", error.message || "No se pudo iniciar la sesión desde OSAP.", "error");
@@ -2618,6 +2643,7 @@ async function saveGroupData(event) {
         return;
       }
       showWorkspace(profile.nickname || profile.email || profile.user_id, profile);
+      scheduleSessionRefresh();
     } catch (error) {
       accessToken = null;
       showMessage("login-error", error.message, "error");
@@ -3728,18 +3754,18 @@ async function saveGroupData(event) {
   $("repertoire-add").addEventListener("click", openPrepWorkModal);
 
   $("agenda-prev").addEventListener("click",()=>{
-    agendaCursor = addDays(agendaCursor, -7);
-    agendaSelected = addDays(agendaSelected, -7);
+    agendaCursor = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth() - 1, 1);
+    agendaSelected = agendaCursor;
     renderAgendaCalendar();
   });
   $("agenda-next").addEventListener("click",()=>{
-    agendaCursor = addDays(agendaCursor, 7);
-    agendaSelected = addDays(agendaSelected, 7);
+    agendaCursor = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth() + 1, 1);
+    agendaSelected = agendaCursor;
     renderAgendaCalendar();
   });
   $("agenda-today").addEventListener("click",()=>{
     agendaSelected = new Date();
-    agendaCursor = startOfWeek(agendaSelected);
+    agendaCursor = agendaMonthStart(agendaSelected);
     renderAgendaCalendar();
   });
   $("material-view-button").addEventListener("click",()=>{void loadMaterialTree($("material-view-group").value);});
@@ -3895,6 +3921,7 @@ async function saveGroupData(event) {
       .map((section) => (typeof section === "string" ? section : section.name))
       .filter(Boolean);
     const defaultParts = [
+      "Todo",
       "Soprano", "Alto", "Tenor", "Bajo",
       "Violín I", "Violín II", "Viola", "Violonchelo", "Contrabajo",
       "Piano", "Órgano", "Flauta", "Oboe", "Clarinete", "Fagot",
@@ -3910,6 +3937,7 @@ async function saveGroupData(event) {
       '<option value="">— Tipo —</option>' +
       '<option value="score">Partitura completa</option>' +
       '<option value="part">Voz/Parte individual</option>' +
+      '<option value="lyrics">Letra</option>' +
       '<option value="midi">MIDI</option>' +
       '<option value="audio">Audio</option>' +
       '<option value="video">Vídeo</option>' +
@@ -4558,12 +4586,13 @@ async function saveGroupData(event) {
   });
   const query = new URLSearchParams(location.search);
   const handoffToken = query.get("token");
-  const handoffRefresh = query.get("refresh_token") || "";
   const hashToken = new URLSearchParams(location.hash.replace(/^#/, "")).get("access_token");
   if (handoffToken) {
+    // Los enlaces antiguos de OSAP traían tokens (incluido el refresh
+    // compartido). Se ignoran y se crea una sesión OIDC propia de Chorus.
     clearOidcAutoAt();
     history.replaceState(null, "", location.pathname + location.hash);
-    void completeHandoff(handoffToken, handoffRefresh);
+    maybeAutoOidc();
   } else if (hashToken) {
     clearOidcAutoAt();
     history.replaceState(null, "", location.pathname + location.search);
