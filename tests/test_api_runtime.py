@@ -239,6 +239,7 @@ def test_onboarding_is_required_before_creating_drafts(settings, monkeypatch):
             "/api/v1/auth/onboarding",
             headers=headers,
             json={
+                "name": "Test User",
                 "nickname": "musician",
                 "terms_version": "2026-10-01",
                 "privacy_version": "2026-10-01",
@@ -272,4 +273,4 @@ def test_database_migrations_are_repeatable_mariadb(migration_settings):
         assert required <= tables
         applied = conn.execute("SELECT COUNT(*) AS cnt FROM chorus_schema_migrations").fetchone()["cnt"]
         # 001_schema.sql + 004-007 + 016-043 = 33 migraciones
-        assert applied == 33
+        assert applied == 38

@@ -106,8 +106,8 @@ def scenario(integration_settings: Settings, monkeypatch):
         created_sections.extend([sec1_id, sec2_id])
 
         with db_connect(settings) as conn:
-            for section_id, name, code in ((sec1_id, "Soprano", "soprano"),
-                                           (sec2_id, "Tenor", "tenor")):
+            for section_id, name, code in ((sec1_id, "Soprano", "soprano-test"),
+                                           (sec2_id, "Tenor", "tenor-test")):
                 conn.execute(
                     "INSERT INTO group_sections "
                     "(id, group_id, name, code, active, created_at, updated_at) "
@@ -228,8 +228,6 @@ def test_cleanup_runs_when_fixture_preparation_fails(integration_settings: Setti
     """Si la preparación falla tras insertar las secciones, no quedan filas."""
     import tests.test_preparation_file_authorization as mod
 
-    before = _count_sections(integration_settings)
-
     # Romper la preparación después de crear el grupo e insertar las secciones.
     def _boom(*args, **kwargs):
         raise RuntimeError("fallo simulado durante la preparacion")
@@ -241,8 +239,15 @@ def test_cleanup_runs_when_fixture_preparation_fails(integration_settings: Setti
         next(generator)
     generator.close()
 
-    assert _count_sections(integration_settings) == before, (
-        "Las secciones del fixture deben eliminarse aunque la preparación falle"
+    with db_connect(integration_settings) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM group_sections "
+            "WHERE id LIKE ? OR id LIKE ?",
+            ("sec1-%", "sec2-%"),
+        ).fetchone()["cnt"]
+    assert remaining == 0, (
+        "Las secciones del fixture deben eliminarse aunque la preparación falle; "
+        "las secciones por defecto del grupo no forman parte de esta prueba"
     )
 
 
@@ -457,3 +462,4 @@ def test_outsider_cannot_access_known_file_id(scenario):
     dl_name = _download_by_name(client, out, ctx["group_id"], ctx["work_id"], "f-sec.mxl")
     assert dl_name.status_code == 403
     assert dl_name.content != FILE_CONTENT
+

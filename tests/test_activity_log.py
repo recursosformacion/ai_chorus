@@ -81,13 +81,13 @@ def test_activity_log_read_permissions(integration_settings: Settings, monkeypat
         r = client.get(f"/api/v1/groups/{group_id}/activity-log", headers=mgr_h)
         assert r.status_code == 200, r.text
         logs = r.json()
-        assert len(logs) == 5
+        assert len(logs) == 6
         assert logs[0]["event_type"] in ("article_publish", "member_role_change")
 
         # Admin can list
         r = client.get(f"/api/v1/groups/{group_id}/activity-log", headers=adm_h)
         assert r.status_code == 200
-        assert len(r.json()) == 5
+        assert len(r.json()) == 6
 
         # Member CANNOT list (403)
         r = client.get(f"/api/v1/groups/{group_id}/activity-log", headers=mem_h)

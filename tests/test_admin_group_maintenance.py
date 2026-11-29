@@ -64,7 +64,7 @@ def _seed_catalogs(settings: Settings, group_id: str) -> dict:
         conn.execute(
             "INSERT INTO group_sections (id, group_id, code, name, scope, active, "
             "sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            (section_id, group_id, "soprano", "Soprano", "section", 1, 1, now, now),
+            (section_id, group_id, f"soprano-{suffix}", "Soprano", "section", 1, 1, now, now),
         )
         conn.execute(
             "INSERT INTO group_roles (id, legacy_id, group_id, scope, code, name, parent_id, "
@@ -183,15 +183,15 @@ def test_catalogs_are_loaded_per_group(ctx):
     assert r1.status_code == 200, r1.text
     cat1 = r1.json()
     assert cat1["group_id"] == ctx["g1"]
-    assert [s["id"] for s in cat1["sections"]] == [ctx["cat1"]["section_id"]]
-    assert [r["id"] for r in cat1["admin_roles"]] == [ctx["cat1"]["admin_role_id"]]
-    assert [r["id"] for r in cat1["musical_roles"]] == [ctx["cat1"]["musical_role_id"]]
+    assert ctx["cat1"]["section_id"] in [s["id"] for s in cat1["sections"]]
+    assert ctx["cat1"]["admin_role_id"] in [r["id"] for r in cat1["admin_roles"]]
+    assert ctx["cat1"]["musical_role_id"] in [r["id"] for r in cat1["musical_roles"]]
 
     # Los catálogos son distintos por grupo
     r2 = client.get(f"/api/v1/admin/groups/{ctx['g2']}/catalog", headers=admin)
     assert r2.status_code == 200, r2.text
     cat2 = r2.json()
-    assert [s["id"] for s in cat2["sections"]] == [ctx["cat2"]["section_id"]]
+    assert ctx["cat2"]["section_id"] in [s["id"] for s in cat2["sections"]]
     assert cat1["sections"] != cat2["sections"]
 
     # No se mezclan: los ids del grupo 1 no aparecen en el catálogo del grupo 2

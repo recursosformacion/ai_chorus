@@ -343,13 +343,13 @@ def test_section_restricted_resource_respects_section_membership(
             conn.execute(
                 "INSERT INTO group_sections (id, group_id, name, code, active, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?)",
-                ("sec-1", group_id, "Soprano", "soprano", 1,
+                ("sec-1", group_id, "Soprano", "soprano-restricted", 1,
                  "2026-01-01 00:00:00", "2026-01-01 00:00:00"),
             )
             conn.execute(
                 "INSERT INTO group_sections (id, group_id, name, code, active, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?)",
-                ("sec-2", group_id, "Tenor", "tenor", 1,
+                ("sec-2", group_id, "Tenor", "tenor-restricted", 1,
                  "2026-01-01 00:00:00", "2026-01-01 00:00:00"),
             )
             conn.commit()
@@ -440,3 +440,4 @@ def test_download_rechecks_authorization(integration_settings: Settings, monkeyp
             f"/files/{file_id}/download",
             headers=out,
         ).status_code == 404
+

@@ -6181,6 +6181,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             status_code=403,
                             detail="Only group managers can create spaces for this group"
                         )
+            # Cada grupo tiene un único espacio colectivo (uq_spaces_general_group).
+            # Crearlo de nuevo es idempotente: se devuelve el existente.
+            if body.space_type == "group" and body.group_id:
+                existing = conn.execute(
+                    "SELECT * FROM spaces WHERE group_id = ? AND space_type = 'group'",
+                    (body.group_id,),
+                ).fetchone()
+                if existing is not None:
+                    return _space_dto(existing)
             # Los proyectos independientes pertenecen a su creador; los
             # espacios colectivos pertenecen a la membresía del grupo.
             owner_sub = (

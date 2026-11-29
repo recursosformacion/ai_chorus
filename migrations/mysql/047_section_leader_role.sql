@@ -15,8 +15,8 @@ SELECT
     NULL,
     35,
     1,
-    DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ'),
-    DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ')
+    CONCAT(UTC_DATE(), 'T', UTC_TIME(), 'Z'),
+    CONCAT(UTC_DATE(), 'T', UTC_TIME(), 'Z')
 FROM groups g
 WHERE NOT EXISTS (
     SELECT 1 FROM group_roles r
@@ -24,3 +24,4 @@ WHERE NOT EXISTS (
       AND r.scope = 'musical'
       AND r.code = 'jefatura_seccion'
 );
+
