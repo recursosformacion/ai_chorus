@@ -57,6 +57,9 @@ MIGRATIONS = [
     "042_personal_projects.sql",
     "043_prep_file_purpose_midi.sql",
     "044_prep_file_purpose_lyrics.sql",
+    "045_group_member_join_requests.sql",
+    "046_group_member_section_leader.sql",
+    "047_section_leader_role.sql",
     # 009_legacy_baseline NO se ejecuta en reconstrucción desde cero
 ]
 
@@ -397,3 +400,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

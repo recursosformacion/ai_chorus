@@ -15,6 +15,11 @@ class Settings:
     editor_base_url: str = ""
     editor_origin: str = ""
     public_base_url: str = ""
+    paypal_url: str = ""
+    paypal_url_yearly: str = ""
+    paypal_client_id: str = ""
+    paypal_plan_monthly: str = ""
+    paypal_plan_yearly: str = ""
     database_url: str = ""
     storage_root: str = "var/private"
     cors_origins: tuple[str, ...] = ()
@@ -45,6 +50,7 @@ class Settings:
         editor = data.get("editor", {})
         storage = data.get("storage", {})
         app = data.get("app", {})
+        payments = data.get("payments", {})
 
         def value(env: str, section: dict, key: str, default: str = "") -> str:
             return os.getenv(env, str(section.get(key, default))).strip()
@@ -73,6 +79,11 @@ class Settings:
             editor_base_url=editor_url,
             editor_origin=editor_origin,
             public_base_url=public_base,
+            paypal_url=value("CHORUS_PAYPAL_URL", payments, "paypal_url"),
+            paypal_url_yearly=value("CHORUS_PAYPAL_URL_YEARLY", payments, "paypal_url_yearly"),
+            paypal_client_id=value("CHORUS_PAYPAL_CLIENT_ID", payments, "paypal_client_id"),
+            paypal_plan_monthly=value("CHORUS_PAYPAL_PLAN_MONTHLY", payments, "paypal_plan_monthly"),
+            paypal_plan_yearly=value("CHORUS_PAYPAL_PLAN_YEARLY", payments, "paypal_plan_yearly"),
             oidc_issuer=oidc_issuer,
             oidc_authorize_url=value("CHORUS_OIDC_AUTHORIZE_URL", auth, "oidc_authorize_url"),
             oidc_token_url=value("CHORUS_OIDC_TOKEN_URL", auth, "oidc_token_url"),
@@ -116,4 +127,6 @@ class Settings:
                 "Chorus database is not configured: CHORUS_DATABASE_URL must be set "
                 "(e.g., mysql+pymysql://user:pass@host:3306/dbname)"
             )
+
+
 

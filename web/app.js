@@ -251,7 +251,40 @@
     const data = await request(path);
     renderLibrary(data || {});
   }
-  let agendaState = { groups: [], entities: [], events: [], can_create_group: false };
+  let agendaState = { groups: [], entities: [], events: [], pending_requests: [], can_create_group: false };
+  let directoryState = { groups: [] };
+  let paypalState = { url: "", yearlyUrl: "" };
+  let prepWorkMemberParts = [];
+
+  function isProjectSpace(space) {
+    return Boolean(space && (space.space_type === "project" || space.space_type === "group"));
+  }
+
+  function normalizePart(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function parseMyParts(group) {
+    const raw = group?.my_voice_label || "";
+    return raw
+      .split(/[,;/|]+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+
+  function partMatches(filePart, myParts) {
+    const needle = normalizePart(filePart);
+    if (!needle) return false;
+    return (myParts || []).some((part) => {
+      const candidate = normalizePart(part);
+      return candidate && (candidate === needle || needle.includes(candidate) || candidate.includes(needle));
+    });
+  }
   // Si el grupo activo tiene secciones: controla si "Seccion" es elegible.
   let eventSectionsAvailable = false;
   let activeGroupId = "";
@@ -425,7 +458,7 @@
     const savedWorkId = readUiState("chorus.activeWorkId");
     if (savedType === "project" && savedWorkId) {
       const project = (spacesState || []).find(
-        (space) => space.id === savedWorkId && space.space_type === "project",
+        (space) => space.id === savedWorkId && isProjectSpace(space),
       );
       if (project) {
         setActiveProject(project, false);
@@ -490,7 +523,75 @@
       renderAgendaCalendar();
     }
     void loadMaterialGroups();
+    void loadGroupDirectory();
+    void loadPaypal();
     await loadMessages();
+  }
+
+  async function loadGroupDirectory() {
+    try {
+      const data = await request("/api/v1/groups/directory");
+      directoryState.groups = Array.isArray(data) ? data : [];
+      populateJoinGroupSelect();
+      renderJoinSections();
+      renderGroupCard();
+    } catch (_) {
+      directoryState.groups = [];
+    }
+  }
+
+  function populateJoinGroupSelect() {
+    const select = $("dash-join-group");
+    if (!select) return;
+    const current = select.value;
+    select.replaceChildren(new Option("— Elige grupo —", ""));
+    directoryState.groups.forEach((group) => {
+      const suffix = group.joined
+        ? " · ya perteneces"
+        : group.pending
+          ? " · solicitud pendiente"
+          : "";
+      const option = new Option(`${group.name}${suffix}`, group.id);
+      option.disabled = Boolean(group.joined || group.pending);
+      select.append(option);
+    });
+    if (current && Array.from(select.options).some((option) => option.value === current && !option.disabled)) {
+      select.value = current;
+    }
+  }
+
+  function renderJoinSections() {
+    const sectionSelect = $("dash-join-section");
+    if (!sectionSelect) return;
+    const groupId = $("dash-join-group")?.value || "";
+    const group = directoryState.groups.find((item) => item.id === groupId);
+    sectionSelect.replaceChildren(new Option("— Sin asignar —", ""));
+    (group?.sections || []).forEach((section) => {
+      sectionSelect.append(new Option(section.name, section.id));
+    });
+  }
+
+  async function loadPaypal() {
+    try {
+      const data = await request("/api/v1/public/paypal");
+      paypalState.url = data?.url || "";
+      paypalState.yearlyUrl = data?.yearly_url || paypalState.url;
+    } catch (_) {
+      paypalState.url = "";
+      paypalState.yearlyUrl = "";
+    }
+    renderGroupCard();
+  }
+
+  function paypalLink(label, yearly = false) {
+    const url = yearly ? paypalState.yearlyUrl : paypalState.url;
+    if (!url) return null;
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = label || "Colaborar con PayPal";
+    return link;
   }
 
   async function loadSpaces() {
@@ -501,7 +602,7 @@
       const savedWorkId = readUiState("chorus.activeWorkId");
       const savedProject = savedType === "project" && savedWorkId
         ? (spacesState || []).find(
-            (space) => space.id === savedWorkId && space.space_type === "project",
+            (space) => space.id === savedWorkId && isProjectSpace(space),
           )
         : null;
       if (savedProject && activeProjectSpace?.id !== savedProject.id) {
@@ -549,8 +650,14 @@
     const empty = $("projects-empty");
     if (!list || !empty) return;
     list.replaceChildren();
+    const groupSpaceIds = new Set(
+      (spacesState || [])
+        .filter((space) => space.space_type === "group" && space.group_id)
+        .map((space) => space.group_id),
+    );
     const projects = (spacesState || []).filter(
-      (space) => space.space_type === "project" && !space.group_id,
+      (space) => space.space_type === "group"
+        || (space.space_type === "project" && (!space.group_id || !groupSpaceIds.has(space.group_id))),
     );
     empty.classList.toggle("hidden", projects.length > 0);
     projects.forEach((space) => {
@@ -560,7 +667,11 @@
       const title = document.createElement("strong");
       title.textContent = space.name;
       const description = document.createElement("small");
-      description.textContent = space.description || "Proyecto privado";
+      description.textContent = space.space_type === "group"
+        ? "Proyecto del grupo"
+        : space.group_id
+          ? "Proyecto compartido del grupo"
+          : (space.description || "Proyecto privado");
       details.append(title, description);
       const open = document.createElement("button");
       open.type = "button";
@@ -613,6 +724,114 @@
     }
   }
 
+  function createMyPartsEditor(group) {
+    const wrap = document.createElement("div");
+    wrap.className = "my-parts";
+    const current = document.createElement("p");
+    current.className = "my-parts-current";
+    const currentParts = group.my_voice_label || "Sin asignar";
+    const sectionText = group.my_section_name ? ` · ${group.my_section_name}` : "";
+    const accessText = group.my_join_method === "code"
+      ? "Acceso aceptado con el código de invitación."
+      : group.my_join_method === "request"
+        ? "Acceso aprobado por el responsable."
+        : "Miembro del grupo.";
+    current.append("Mi parte: ");
+    const strong = document.createElement("strong");
+    strong.textContent = currentParts;
+    current.append(strong, `${sectionText}. ${accessText}`);
+
+    const form = document.createElement("form");
+    form.className = "my-parts-grid";
+    const voiceLabel = document.createElement("label");
+    voiceLabel.textContent = "Voz / instrumento";
+    const voiceInput = document.createElement("input");
+    voiceInput.type = "text";
+    voiceInput.maxLength = 128;
+    voiceInput.placeholder = "Soprano, piano, violín...";
+    voiceInput.value = group.my_voice_label || "";
+    voiceLabel.append(voiceInput);
+
+    const sectionLabel = document.createElement("label");
+    sectionLabel.textContent = "Sección";
+    const sectionSelect = document.createElement("select");
+    sectionSelect.append(new Option("— Sin asignar —", ""));
+    const directoryGroup = directoryState.groups.find((item) => item.id === group.id);
+    (directoryGroup?.sections || []).forEach((section) => {
+      sectionSelect.append(new Option(section.name, section.id));
+    });
+    if (group.my_section_id && !Array.from(sectionSelect.options).some((option) => option.value === group.my_section_id)) {
+      sectionSelect.append(new Option(group.my_section_name || "Sección actual", group.my_section_id));
+    }
+    sectionSelect.value = group.my_section_id || "";
+    sectionLabel.append(sectionSelect);
+
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "button button-outline button-small";
+    save.textContent = "Guardar mi parte";
+    form.append(voiceLabel, sectionLabel, save);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      setBusy(save, true, "Guardando…");
+      try {
+        await request(`/api/v1/groups/${encodeURIComponent(group.id)}/members/@me`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            voice_label: voiceInput.value.trim() || null,
+            section_id: sectionSelect.value || null,
+          }),
+        });
+        group.my_voice_label = voiceInput.value.trim() || null;
+        group.my_section_id = sectionSelect.value || null;
+        group.my_section_name = sectionSelect.selectedOptions[0]?.textContent || null;
+        showMessage("dash-group-message", "Tu voz/instrumento se ha guardado.", "success");
+        renderGroupCard();
+      } catch (error) {
+        showMessage("dash-group-message", error.message, "error");
+      } finally {
+        setBusy(save, false);
+      }
+    });
+    wrap.append(current, form);
+    return wrap;
+  }
+
+  function appendPendingRequests(container) {
+    (agendaState.pending_requests || []).forEach((pending) => {
+      const line = document.createElement("p");
+      line.className = "paypal-banner";
+      line.textContent = `Solicitud pendiente en «${pending.group_name}»`;
+      if (pending.section_name) line.textContent += ` · ${pending.section_name}`;
+      if (pending.voice_label) line.textContent += ` · ${pending.voice_label}`;
+      line.textContent += ". El responsable debe aprobarla.";
+      container.append(line);
+    });
+  }
+
+  function createPaypalBanner(group) {
+    if (!paypalState.url) return null;
+    const count = Number(group.member_count || 0);
+    const box = document.createElement("div");
+    box.className = "paypal-banner";
+    if (Number.isFinite(count) && count > 30) {
+      box.append(
+        `Sois ${count} personas en «${group.name}». Chorus sigue siendo gratis; ` +
+        "si os resulta útil, podéis sostener el proyecto con una colaboración voluntaria de 25 €/mes. ",
+      );
+    } else {
+      box.append("Chorus es gratis. Si queréis sostener el proyecto, podéis colaborar por PayPal. ");
+    }
+    const link = paypalLink("25 €/mes");
+    const yearly = paypalLink("250 €/año", true);
+    if (link) box.append(link);
+    if (yearly) {
+      box.append(" · ");
+      box.append(yearly);
+    }
+    return box;
+  }
+
   function renderGroupCard() {
     const groups = agendaState.groups || [];
     const content = $("dash-group-content");
@@ -637,6 +856,7 @@
       box.append(title, subtitle);
       identity.append(mark, box);
       content.append(identity);
+      appendPendingRequests(content);
       if (group.join_code) {
         const code = document.createElement("p");
         code.className = "dash-group-code";
@@ -646,6 +866,9 @@
         code.append(strong);
         content.append(code);
       }
+      content.append(createMyPartsEditor(group));
+      const paypalBanner = createPaypalBanner(group);
+      if (paypalBanner) content.append(paypalBanner);
       const menu = document.createElement("div");
       menu.className = "dash-group-menu";
       const menuTitle = document.createElement("p");
@@ -716,6 +939,13 @@
     } else {
       emptyTitle.textContent = "Sin grupo asignado";
       emptyText.textContent = "Puedes crear o unirte a un grupo, o crear un proyecto privado para trabajar de forma independiente.";
+    }
+    const pendingEl = $("dash-pending");
+    if (pendingEl) {
+      const pending = (agendaState.pending_requests || [])[0];
+      pendingEl.textContent = pending
+        ? `Solicitud pendiente en «${pending.group_name}». El responsable debe aprobarla.`
+        : "";
     }
     const form = $("dash-group-form");
     form.classList.toggle(
@@ -1584,6 +1814,7 @@
     group: null,
     catalog: { admin: [], musical: [], section: [] },
     members: [],
+    joinRequests: [],
     languages: [],
     repertoire: [],
     venues: [],
@@ -1809,18 +2040,83 @@ async function openGroupAdmin(item) {
     renderGroupRows("venues");
     try {
       showMessage("ga-message", "", "");
-      const [catalog, members] = await Promise.all([
+      const [catalog, members, joinRequests] = await Promise.all([
         request(`/api/v1/groups/${encodeURIComponent(item.id)}/catalog`).catch(() => ({
           admin: [], musical: [], section: [],
         })),
         request(`/api/v1/groups/${encodeURIComponent(item.id)}/members`),
+        request(`/api/v1/groups/${encodeURIComponent(item.id)}/join-requests`).catch(() => []),
       ]);
       groupAdminState.catalog = catalog || { admin: [], musical: [], section: [] };
       groupAdminState.members = Array.isArray(members) ? members : [];
+      groupAdminState.joinRequests = Array.isArray(joinRequests) ? joinRequests : [];
+      renderJoinRequests();
       renderGroupMembers();
     } catch (error) {
       showMessage("ga-message", error.message, "error");
     }
+  }
+
+  function renderJoinRequests() {
+    const container = $("ga-join-requests");
+    if (!container) return;
+    container.replaceChildren();
+    const requests = groupAdminState.joinRequests || [];
+    if (!requests.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = "Sin solicitudes de acceso pendientes.";
+      container.append(empty);
+      return;
+    }
+    const title = document.createElement("p");
+    title.className = "muted small";
+    title.textContent = `Solicitudes de acceso pendientes (${requests.length})`;
+    container.append(title);
+    requests.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "ga-join-request";
+      const detail = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = item.name || item.user_sub;
+      const meta = document.createElement("small");
+      const bits = [];
+      if (item.section_name) bits.push(item.section_name);
+      if (item.voice_label) bits.push(item.voice_label);
+      if (item.requested_at) bits.push(`Solicitado ${formatDateOnly(item.requested_at)}`);
+      meta.textContent = bits.join(" · ") || "Sin sección ni voz indicadas";
+      detail.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "ga-join-request-actions";
+      const approve = document.createElement("button");
+      approve.type = "button";
+      approve.className = "button button-primary button-small";
+      approve.textContent = "Aprobar";
+      const reject = document.createElement("button");
+      reject.type = "button";
+      reject.className = "button button-quiet button-small";
+      reject.textContent = "Rechazar";
+      const resolve = async (action) => {
+        setBusy(action === "approve" ? approve : reject, true, "…");
+        try {
+          await request(
+            `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/join-requests/${encodeURIComponent(item.user_sub)}/${action}`,
+            { method: "POST" },
+          );
+          showMessage("ga-message", action === "approve" ? "Solicitud aprobada." : "Solicitud rechazada.", "success");
+          await openGroupAdmin(groupAdminState.group);
+        } catch (error) {
+          showMessage("ga-message", error.message, "error");
+        } finally {
+          setBusy(action === "approve" ? approve : reject, false);
+        }
+      };
+      approve.addEventListener("click", () => void resolve("approve"));
+      reject.addEventListener("click", () => void resolve("reject"));
+      actions.append(approve, reject);
+      row.append(detail, actions);
+      container.append(row);
+    });
   }
 
   function renderGroupMembers() {
@@ -1834,7 +2130,7 @@ async function openGroupAdmin(item) {
       name.textContent = member.name || member.user_sub;
       const voiceLabel = document.createElement("input");
       voiceLabel.type = "text";
-      voiceLabel.maxLength = 64;
+      voiceLabel.maxLength = 128;
       voiceLabel.placeholder = "Voz / instrumento";
       voiceLabel.value = member.voice_label || "";
       voiceLabel.setAttribute("aria-label", "Voz o instrumento del miembro");
@@ -2967,17 +3263,37 @@ async function saveGroupData(event) {
     } catch(error) { showMessage("dash-group-message",error.message,"error"); }
     finally { setBusy(button,false); }
   });
+  $("dash-join-group")?.addEventListener("change", renderJoinSections);
   $("dash-join-form").addEventListener("submit",async (event)=>{
     event.preventDefault();
-    const button=event.submitter; setBusy(button,true,"Uniendo…");
+    const button=event.submitter; setBusy(button,true,"Enviando…");
     try {
-      await request("/api/v1/groups/join",{method:"POST",body:JSON.stringify({
-        code:$("dash-join-code").value.trim(),
+      const code = $("dash-join-code").value.trim();
+      const groupId = $("dash-join-group").value;
+      if (!code && !groupId) {
+        showMessage("dash-join-status","Elige un grupo o escribe un código de invitación.","error");
+        return;
+      }
+      const result = await request("/api/v1/groups/join",{method:"POST",body:JSON.stringify({
+        group_id: groupId || null,
+        section_id: $("dash-join-section").value || null,
+        voice_label: $("dash-join-voice").value.trim() || null,
+        code: code || null,
       })});
       $("dash-join-code").value="";
-      showMessage("dash-group-message","Ya formas parte del grupo.","success");
+      const pending = result.status === "pending";
+      showMessage(
+        "dash-join-status",
+        result.message || (pending ? "Solicitud pendiente de aprobación." : "Acceso aceptado."),
+        pending ? "" : "success",
+      );
       await loadAgenda();
-    } catch(error) { showMessage("dash-group-message",error.message,"error"); }
+      await loadGroupDirectory();
+      if (!pending) {
+        $("dash-join-voice").value = "";
+        $("dash-join-section").value = "";
+      }
+    } catch(error) { showMessage("dash-join-status",error.message,"error"); }
     finally { setBusy(button,false); }
   });
   $("articles-button").addEventListener("click", () => void openArticles());
@@ -3752,6 +4068,11 @@ async function saveGroupData(event) {
     event.target.value = "";
   });
   $("repertoire-add").addEventListener("click", openPrepWorkModal);
+  $("prep-work-library-link")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    closePrepWorkModal();
+    document.getElementById("library-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   $("agenda-prev").addEventListener("click",()=>{
     agendaCursor = new Date(agendaCursor.getFullYear(), agendaCursor.getMonth() - 1, 1);
@@ -3860,7 +4181,28 @@ async function saveGroupData(event) {
   let prepWorkFiles = [];
   let prepWorkEditing = null;
 
-  function openPrepWorkModal() {
+  async function loadPrepWorkMemberParts(group) {
+    prepWorkMemberParts = [];
+    if (!group || (activeProjectSpace && !activeProjectSpace.group_id)) return;
+    try {
+      const members = await request(`/api/v1/groups/${encodeURIComponent(group.id)}/members`);
+      const parts = new Set();
+      (Array.isArray(members) ? members : []).forEach((member) => {
+        String(member.voice_label || "")
+          .split(/[,;/|]+/)
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .forEach((part) => parts.add(part));
+      });
+      prepWorkMemberParts = Array.from(parts);
+    } catch (_) {
+      prepWorkMemberParts = [];
+    }
+    renderPrepWorkFiles();
+  }
+
+  function openPrepWorkModal(allowEditOnly) {
+    const editOnly = allowEditOnly === true;
     let group = activeGroup();
     if (!group && !activeProjectSpace && agendaLoaded) activateDefaultPersonalProject();
     group = activeGroup();
@@ -3881,8 +4223,8 @@ async function saveGroupData(event) {
       return;
     }
 
-    if (!activeProjectSpace && group && !(group.can_manage_preparation || group.can_manage)) {
-      showMessage("dash-event-message", "Sólo el gestor o el director musical pueden añadir obras al grupo.", "error");
+    if (!canAddActivePreparation() && !(editOnly && canEditActivePreparation())) {
+      showMessage("dash-event-message", "Sólo el gestor, el director musical o el responsable del proyecto pueden añadir obras.", "error");
       return;
     }
 
@@ -3901,6 +4243,7 @@ async function saveGroupData(event) {
     $("prep-work-message").textContent = "";
     $("prep-work-modal").classList.remove("hidden");
     $("prep-work-title-input").focus();
+    void loadPrepWorkMemberParts(group);
   }
 
   function closePrepWorkModal() {
@@ -3917,7 +4260,14 @@ async function saveGroupData(event) {
     const partSelect = document.createElement("select");
     partSelect.className = "prep-work-file-part";
     partSelect.innerHTML = '<option value="">— Voz/Instrumento —</option>';
-    const groupSections = (activeGroup()?.sections || [])
+    const activeGroupForParts = activeGroup();
+    const directoryGroupForParts = directoryState.groups.find(
+      (group) => group.id === activeGroupForParts?.id,
+    );
+    const groupSections = [
+      ...(activeGroupForParts?.sections || []),
+      ...(directoryGroupForParts?.sections || []),
+    ]
       .map((section) => (typeof section === "string" ? section : section.name))
       .filter(Boolean);
     const defaultParts = [
@@ -3927,7 +4277,7 @@ async function saveGroupData(event) {
       "Piano", "Órgano", "Flauta", "Oboe", "Clarinete", "Fagot",
       "Trompa", "Trompeta", "Trombón", "Tuba", "Percusión", "Dirección",
     ];
-    [...new Set([...groupSections, ...defaultParts])].forEach((label) => {
+    [...new Set([...groupSections, ...prepWorkMemberParts, ...defaultParts])].forEach((label) => {
       partSelect.append(new Option(label, label));
     });
     if (file.part_label) partSelect.value = file.part_label;
@@ -4049,6 +4399,34 @@ async function saveGroupData(event) {
     }
   }
 
+  function activePreparationGroup() {
+    if (activeProjectSpace?.group_id) {
+      return (agendaState.groups || []).find((group) => group.id === activeProjectSpace.group_id) || null;
+    }
+    return activeGroup();
+  }
+
+  function canAddActivePreparation() {
+    const isOwnProject = activeProjectSpace
+      && (activeProjectSpace.space_type === "personal"
+        || (activeProjectSpace.space_type === "project" && !activeProjectSpace.group_id));
+    if (isOwnProject) return true;
+    const group = activePreparationGroup();
+    return Boolean(group && group.can_manage_preparation);
+  }
+
+  function canEditActivePreparation() {
+    return canAddActivePreparation();
+  }
+
+  function preparationBasePath() {
+    if (activeProjectSpace) {
+      return `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works`;
+    }
+    const group = activeGroup();
+    return group ? `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works` : "";
+  }
+
   async function loadPreparationWorks() {
     const group = activeGroup();
     if (!activeProjectSpace && !group) {
@@ -4058,10 +4436,7 @@ async function saveGroupData(event) {
       return;
     }
     try {
-      const path = activeProjectSpace
-        ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works`
-        : `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works`;
-      const works = await request(path);
+      const works = await request(preparationBasePath());
       renderPreparationWorks(Array.isArray(works) ? works : []);
     } catch (error) {
       renderPreparationWorks([]);
@@ -4073,10 +4448,12 @@ async function saveGroupData(event) {
     const container = $("dashboard-repertorio");
     if (!container) return;
     const emptyState = container.querySelector(".empty-state");
-    const group = activeGroup();
-    const canManagePreparation = activeProjectSpace
-      ? activeProjectSpace.owner_sub === (currentProfile && currentProfile.user_id)
-      : Boolean(group && (group.can_manage_preparation || group.can_manage));
+    const canAddPreparation = canAddActivePreparation();
+    const canEditPreparation = canEditActivePreparation();
+    const addButton = $("repertoire-add");
+    if (addButton) addButton.classList.toggle("hidden", !canAddPreparation);
+    const workButton = $("repertoire-work");
+    if (workButton) workButton.classList.toggle("hidden", works.length === 0);
     let list = container.querySelector(".preparation-works-list");
     if (!list) {
       list = document.createElement("div");
@@ -4088,65 +4465,54 @@ async function saveGroupData(event) {
     if (emptyState) emptyState.classList.toggle("hidden", works.length > 0);
     list.classList.toggle("hidden", works.length === 0);
     if (!works.length) return;
-    
+
     works.forEach((work) => {
-      const card = document.createElement("article");
-      card.className = "preparation-work-card";
-      
-      const destLabel = work.destination_type === "program"
-        ? `Programa: ${work.event_name || "Sin nombre"}${work.event_date ? ` (${work.event_date})` : ""}`
-        : "Repertorio";
-      const destClass = work.destination_type === "program" ? "badge-gold" : "badge-green";
-      
-      const head = document.createElement("div");
-      head.className = "prep-work-card-head";
-      const title = document.createElement("h3");
+      const row = document.createElement("div");
+      row.className = "preparation-work-row";
+      const main = document.createElement("div");
+      main.className = "preparation-work-main";
+      const title = document.createElement("strong");
       title.textContent = work.title || "Sin título";
-      head.append(title);
-      if (work.composer) {
-        const composer = document.createElement("p");
-        composer.className = "prep-work-composer";
-        composer.textContent = work.composer;
-        head.append(composer);
-      }
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = [
+        work.composer || "Autor sin indicar",
+        work.destination_type === "program"
+          ? `Programa: ${work.event_name || "Sin nombre"}`
+          : "Repertorio",
+      ].join(" · ");
+      main.append(title, meta);
       const badge = document.createElement("span");
-      badge.className = `badge ${destClass}`;
-      badge.textContent = destLabel;
-      head.append(badge);
-
-      const status = document.createElement("p");
-      status.className = "prep-work-status";
-      status.textContent = `Estado: ${work.status}`;
-
-      card.append(head, status);
-      if (work.notes) {
-        const notes = document.createElement("p");
-        notes.className = "prep-work-notes";
-        notes.textContent = work.notes;
-        card.append(notes);
-      }
+      badge.className = "badge badge-muted";
+      badge.textContent = work.status || "preparing";
       const actions = document.createElement("div");
-      actions.className = "prep-work-actions";
-      const viewBtn = document.createElement("button");
-      viewBtn.type = "button";
-      viewBtn.className = "button button-outline button-small prep-work-view";
-      viewBtn.dataset.workId = work.id;
-      viewBtn.textContent = "Trabajar";
-      viewBtn.addEventListener("click", () => {
-        void openWorkModalFor(work.id);
-      });
-      actions.append(viewBtn);
-      if (canManagePreparation) {
+      actions.className = "preparation-work-actions";
+      if (canEditPreparation) {
         const editBtn = document.createElement("button");
         editBtn.type = "button";
-        editBtn.className = "button button-primary button-small prep-work-edit";
-        editBtn.dataset.workId = work.id;
+        editBtn.className = "button button-primary button-small";
         editBtn.textContent = "Editar";
         editBtn.addEventListener("click", () => openPrepWorkEdit(work.id));
-        actions.append(editBtn);
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "button button-quiet button-small";
+        removeBtn.textContent = "Quitar obra";
+        removeBtn.addEventListener("click", async () => {
+          if (!window.confirm(`¿Quitar «${work.title || "esta obra"}» de la preparación?`)) return;
+          setBusy(removeBtn, true, "Quitando…");
+          try {
+            await request(`${preparationBasePath()}/${encodeURIComponent(work.id)}`, { method: "DELETE" });
+            await loadPreparationWorks();
+          } catch (error) {
+            showMessage("dash-event-message", error.message, "error");
+          } finally {
+            setBusy(removeBtn, false);
+          }
+        });
+        actions.append(editBtn, removeBtn);
       }
-      card.append(actions);
-      list.append(card);
+      row.append(main, badge, actions);
+      list.append(row);
     });
   }
 
@@ -4171,7 +4537,7 @@ async function saveGroupData(event) {
       showMessage("work-message", "No se encontró la obra. Vuelve a abrir la ventana de trabajo.", "error");
       return;
     }
-    openPrepWorkModal();
+    openPrepWorkModal(true);
     prepWorkEditing = work;
     $("prep-work-title").textContent = `Editar «${work.title}»`;
     $("prep-work-title-input").value = work.title || "";
@@ -4368,6 +4734,13 @@ async function saveGroupData(event) {
     const player = $("work-player");
     player.replaceChildren();
     player.classList.remove("hidden");
+    const myParts = parseMyParts(activeGroup());
+    if (myParts.length) {
+      const mine = document.createElement("span");
+      mine.className = "badge";
+      mine.textContent = `Tu parte: ${myParts.join(", ")}`;
+      player.append(mine);
+    }
     if (!work.files.length) {
       const note = document.createElement("p");
       note.className = "work-player-empty";
@@ -4391,6 +4764,10 @@ async function saveGroupData(event) {
       const select = document.createElement("select");
       select.setAttribute("aria-label", "Partitura a mostrar");
       groups.partitura.forEach((file) => select.append(new Option(file.name || file.original_name || "Partitura", file.file_id)));
+      if (myParts.length) {
+        const mine = groups.partitura.find((file) => partMatches(file.part_label, myParts));
+        if (mine) select.value = mine.file_id;
+      }
       select.addEventListener("change", () => {
         const file = groups.partitura.find((item) => item.file_id === select.value);
         if (file) void showPartitura(work, file);
@@ -4414,6 +4791,10 @@ async function saveGroupData(event) {
       groups[item.key].forEach((file) => {
         select.append(new Option(file.part_label ? `${file.part_label} · ${file.name || ""}` : (file.name || "Archivo"), file.file_id));
       });
+      if (myParts.length) {
+        const mine = groups[item.key].find((file) => partMatches(file.part_label, myParts));
+        if (mine) select.value = mine.file_id;
+      }
       const play = workActionButton("Escuchar", () => {
         const file = groups[item.key].find((entry) => entry.file_id === select.value);
         if (file) void playWorkAudio(work, file, `${item.label}${file.part_label ? " · " + file.part_label : ""}`);
@@ -4545,7 +4926,11 @@ async function saveGroupData(event) {
       renderWorkPlayer(work);
       const scores = availableWorkActions(work.files).partitura;
       if (scores.length) {
-        await showPartitura(work, scores[0]);
+        const myParts = parseMyParts(activeGroup());
+        const mine = myParts.length
+          ? scores.find((file) => partMatches(file.part_label, myParts))
+          : null;
+        await showPartitura(work, mine || scores[0]);
       } else {
         const box = document.createElement("div");
         box.className = "work-empty";
@@ -4619,3 +5004,5 @@ async function saveGroupData(event) {
     });
   }
 })();
+
+

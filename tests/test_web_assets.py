@@ -17,6 +17,11 @@ def test_chorus_web_entrypoint_and_assets_exist():
     assert 'id="mxl-file"' in html
     assert 'id="dashboard"' in html
     assert 'id="dash-search-form"' in html
+    assert 'id="dash-join-group"' in html
+    assert 'id="dash-join-section"' in html
+    assert 'id="dash-join-code"' in html
+    assert 'id="ga-join-requests"' in html
+    assert 'id="prep-work-library-link"' in html
 
 
 @pytest.mark.unit

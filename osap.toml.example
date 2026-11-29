@@ -33,6 +33,17 @@ origin = "http://chorus-app:9601"
 # Public base URL of Chorus (for redirects, CORS)
 public_base_url = "http://chorus-app"
 
+[payments]
+# Enlace de PayPal (donación o suscripción de apoyo). Si está vacío, Chorus
+# oculta los botones de pago. Ejemplo:
+# paypal_url = "https://www.paypal.com/donate/?hosted_button_id=XXXXXXXX"
+paypal_url = ""
+paypal_url_yearly = ""
+# SDK oficial de PayPal (botones de suscripción)
+paypal_client_id = ""
+paypal_plan_monthly = ""
+paypal_plan_yearly = ""
+
 [storage]
 # Private file storage root (local filesystem)
 root = "var/private"

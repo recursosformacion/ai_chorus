@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
@@ -62,6 +62,10 @@ class LoginBody(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class NativeRefreshBody(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=4096)
+
+
 class DraftBody(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     resource_type: str = Field(default="score", min_length=1, max_length=80)
@@ -73,6 +77,7 @@ class SourceBody(BaseModel):
 
 
 class OnboardingBody(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
     nickname: str = Field(min_length=3, max_length=30)
     terms_version: str = Field(min_length=1, max_length=40)
     privacy_version: str = Field(min_length=1, max_length=40)
@@ -166,7 +171,17 @@ class GroupUpdateBody(BaseModel):
 
 
 class JoinGroupBody(BaseModel):
-    code: str = Field(min_length=4, max_length=12)
+    """Solicitud de acceso a un grupo.
+
+    - Con ``code`` válido: el alta es inmediata (aceptada por código).
+    - Sin código: se crea una solicitud pendiente de aprobación del responsable.
+    """
+
+    group_id: str | None = Field(default=None, max_length=191)
+    code: str | None = Field(default=None, min_length=4, max_length=12)
+    section_id: str | None = Field(default=None, max_length=191)
+    voice_label: str | None = Field(default=None, max_length=128)
+    voice_code: str | None = Field(default=None, max_length=64)
 
 
 class HandoffBody(BaseModel):
@@ -219,16 +234,17 @@ class RsvpBody(BaseModel):
 
 class MemberUpdateBody(BaseModel):
     role: Literal["manager", "member"] | None = None
-    voice_label: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
     admin_role_id: str | None = None
     musical_role_id: str | None = None
     section_id: str | None = None
+    is_section_leader: bool | None = None
     status: Literal["active", "removed"] | None = None
 
 
 class MemberSelfUpdateBody(BaseModel):
     voice_code: str | None = Field(default=None, max_length=32)
-    voice_label: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
     section_id: str | None = Field(default=None, max_length=191)
     notify_email: bool | None = None
     notify_osap: bool | None = None
@@ -242,6 +258,7 @@ class MemberCreateBody(BaseModel):
     admin_role_id: str | None = Field(default=None, max_length=191)
     musical_role_id: str | None = Field(default=None, max_length=191)
     section_id: str | None = Field(default=None, max_length=191)
+    is_section_leader: bool = False
     display_name: str | None = Field(default=None, max_length=255)
 
 
@@ -257,6 +274,7 @@ class AdminMemberCreateBody(BaseModel):
     admin_role_id: str | None = Field(default=None, max_length=191)
     musical_role_id: str | None = Field(default=None, max_length=191)
     section_id: str | None = Field(default=None, max_length=191)
+    is_section_leader: bool = False
 
 
 class GroupRoleBody(BaseModel):
@@ -415,7 +433,7 @@ class SpaceConvertBody(BaseModel):
 class PreparationWorkItemBody(BaseModel):
     work_id: str = Field(min_length=1, max_length=191)
     resource_id: str = Field(min_length=1, max_length=191)
-    voice_label: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
     instrument: str | None = Field(default=None, max_length=64)
     custom_title: str | None = Field(default=None, max_length=200)
     sort_order: int = Field(default=0, ge=0)
@@ -423,7 +441,7 @@ class PreparationWorkItemBody(BaseModel):
 
 
 class PreparationWorkItemUpdateBody(BaseModel):
-    voice_label: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
     instrument: str | None = Field(default=None, max_length=64)
     custom_title: str | None = Field(default=None, max_length=200)
     sort_order: int | None = Field(default=None, ge=0)
@@ -563,7 +581,7 @@ def _is_space_owner(conn, space_id: str, user_id: str) -> bool:
 def _group_membership(conn, group_id: str, user_id: str) -> dict[str, Any] | None:
     """Devuelve la membresía activa del usuario en un grupo, o None."""
     row = conn.execute(
-        "SELECT role, musical_role_id FROM group_members "
+        "SELECT role, musical_role_id, section_id, is_section_leader FROM group_members "
         "WHERE group_id = ? "
         "AND LOWER(REPLACE(REPLACE(REPLACE(user_sub, '-', ''), '{', ''), '}', '')) = "
         "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
@@ -573,8 +591,13 @@ def _group_membership(conn, group_id: str, user_id: str) -> dict[str, Any] | Non
     return dict(row) if row is not None else None
 
 
-def _has_musical_director_role(conn, group_id: str, musical_role_id: str | None) -> bool:
-    """True si el rol musical es de dirección (code o name contienen 'director')."""
+def _has_preparation_role(conn, group_id: str, musical_role_id: str | None) -> bool:
+    """True para roles musicales con capacidad de preparar obras.
+
+    Incluye dirección musical (Director/a, Subdirector/a) y jefatura de sección,
+    que son roles del catálogo musical ya existente. No concede permisos de
+    gestión del grupo ni de miembros.
+    """
     if not musical_role_id:
         return False
     role = conn.execute(
@@ -583,9 +606,17 @@ def _has_musical_director_role(conn, group_id: str, musical_role_id: str | None)
     ).fetchone()
     if role is None or role["scope"] != "musical":
         return False
-    code = (role["code"] or "").lower()
-    name = (role["name"] or "").lower()
-    return code == "director" or "director" in name
+    text = f"{role['code'] or ''} {role['name'] or ''}".casefold()
+    if "director" in text or "direccion" in text:
+        return True
+    if "jefe" in text and ("seccion" in text or "sección" in text or "section" in text):
+        return True
+    return False
+
+
+def _has_musical_director_role(conn, group_id: str, musical_role_id: str | None) -> bool:
+    """Compatibilidad: la dirección musical es un rol de preparación."""
+    return _has_preparation_role(conn, group_id, musical_role_id)
 
 
 def _can_manage_space(conn, space_id: str, user_id: str, profile: dict[str, Any]) -> bool:
@@ -629,7 +660,18 @@ def _can_manage_space_preparation(conn, space_id: str, user_id: str, profile: di
     member = _group_membership(conn, space["group_id"], user_id)
     if member is None:
         return False
-    return _has_musical_director_role(conn, space["group_id"], member["musical_role_id"])
+    return bool(member.get("is_section_leader")) or _has_preparation_role(
+        conn, space["group_id"], member["musical_role_id"]
+    )
+
+
+def _can_edit_space_preparation(conn, space_id: str, user_id: str, profile: dict[str, Any]) -> bool:
+    """Edición de obras y archivos: mismos roles que la creación.
+
+    Gestores, dirección musical y jefatura de sección (por rol musical o por el
+    indicador explícito heredado). En proyectos propios, el propietario.
+    """
+    return _can_manage_space_preparation(conn, space_id, user_id, profile)
 
 
 def _can_view_space(conn, space_id: str, user_id: str, profile: dict[str, Any]) -> bool:
@@ -880,6 +922,14 @@ def _can_manage_event(conn, event, user_id: str, profile: dict[str, Any]) -> boo
         return member is not None and member["role"] == "manager"
     return False
 
+def _row_optional(row: sqlite3.Row, key: str) -> Any:
+    """Lee una columna opcional de un ``sqlite3.Row`` sin romper DTOs genéricos."""
+    try:
+        return row[key] if key in row.keys() else None
+    except AttributeError:
+        return None
+
+
 def _group_dto(
     row: sqlite3.Row,
     role: str,
@@ -917,6 +967,14 @@ def _group_dto(
         "language": _parse_json(row["language"]),
         "repertoire": _parse_json(row["repertoire"]),
         "venues": _parse_json(row["venues"]),
+        # Perfil musical del usuario dentro del grupo (si la consulta lo trae).
+        "my_voice_label": _row_optional(row, "my_voice_label"),
+        "my_voice_code": _row_optional(row, "my_voice_code"),
+        "my_section_id": _row_optional(row, "my_section_id"),
+        "my_section_name": _row_optional(row, "my_section_name"),
+        "my_is_section_leader": bool(_row_optional(row, "my_is_section_leader") or 0),
+        "my_join_method": _row_optional(row, "my_join_method"),
+        "my_requested_at": _row_optional(row, "my_requested_at"),
     }
 
 
@@ -935,6 +993,7 @@ def _seed_group_defaults(conn, group_id: str, now: str) -> None:
         ("musical", "direccion", "Director/a", 10),
         ("musical", "subdireccion", "Subdirector/a", 20),
         ("musical", "preparacion", "Preparador/a", 30),
+        ("musical", "jefatura_seccion", "Jefe/a de sección", 35),
         ("musical", "piano", "Pianista", 40),
     ]
     if conn.execute(
@@ -1729,6 +1788,77 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         result["onboarding"] = profile.get("onboarding")
         return result
 
+    def _auth_public_base() -> str:
+        candidate = cfg.oidc_authorize_url or cfg.oidc_issuer or cfg.public_base_url
+        parts = urlsplit(candidate)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}"
+        return candidate.rstrip("/")
+
+    def _onboarding_url() -> str:
+        return f"{_auth_public_base()}/auth/onboarding"
+
+    def _native_tokens(
+        doc: dict[str, Any], profile: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {
+            "access_token": doc["access_token"],
+            "refresh_token": doc["refresh_token"],
+            "user_id": doc.get("user_id"),
+            "roles": doc.get("roles", []),
+            "email_verified": doc.get("email_verified"),
+            "onboarding": (profile or {}).get("onboarding"),
+            "onboarding_url": _onboarding_url(),
+        }
+        return result
+
+    @app.post("/api/v1/auth/native/login")
+    def native_login(body: LoginBody) -> dict[str, Any]:
+        """Login para clientes nativos: tokens en JSON, sin cookies."""
+        status_code, doc = auth_call(
+            "POST", "/auth/login",
+            payload={"email": body.email, "password": body.password},
+        )
+        if (
+            status_code != 200
+            or not isinstance(doc, dict)
+            or not doc.get("access_token")
+            or not doc.get("refresh_token")
+        ):
+            raise HTTPException(
+                status_code=status_code if status_code in (400, 401, 422, 429) else 502,
+                detail=doc.get("detail", "Login failed") if isinstance(doc, dict) else "Login failed",
+            )
+        profile_status, profile = auth_call("GET", "/auth/me", token=str(doc["access_token"]))
+        if profile_status != 200 or not isinstance(profile, dict):
+            raise HTTPException(status_code=502, detail="Could not load authenticated account profile")
+        return _native_tokens(doc, profile)
+
+    @app.post("/api/v1/auth/native/refresh")
+    def native_refresh(body: NativeRefreshBody) -> dict[str, Any]:
+        """Rotación de refresh token para clientes nativos (sin cookie)."""
+        status_code, doc = auth_call(
+            "POST", "/auth/refresh",
+            payload={"refresh_token": body.refresh_token},
+        )
+        if (
+            status_code != 200
+            or not isinstance(doc, dict)
+            or not doc.get("access_token")
+            or not doc.get("refresh_token")
+        ):
+            raise HTTPException(status_code=401, detail="Refresh token inválido o caducado")
+        return _native_tokens(doc)
+
+    @app.post("/api/v1/auth/native/logout")
+    def native_logout(
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        token = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else ""
+        if token:
+            auth_call("POST", "/auth/logout", token=token)
+        return {"ok": True}
+
     @app.post("/api/v1/auth/handoff")
     def handoff(body: HandoffBody, response: Response) -> dict[str, Any]:
         """Sesión SSO desde OSAP: valida el token y deja el refresh en cookie."""
@@ -2267,6 +2397,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return Response(status_code=204)
 
+    @app.get("/api/v1/public/paypal")
+    def public_paypal() -> dict[str, str]:
+        """Enlace de colaboración con PayPal (sin autenticación).
+
+        Chorus no cobra ni procesa pagos: solo publica el enlace configurado en
+        ``CHORUS_PAYPAL_URL``/``[payments] paypal_url``. Si está vacío, el
+        frontend oculta los botones.
+        """
+        return {
+            "url": cfg.paypal_url,
+            "yearly_url": cfg.paypal_url_yearly or cfg.paypal_url,
+            "client_id": cfg.paypal_client_id,
+            "plan_monthly": cfg.paypal_plan_monthly,
+            "plan_yearly": cfg.paypal_plan_yearly,
+        }
+
     @app.post("/api/v1/entity-leads", status_code=201)
     def create_entity_lead(body: EntityLeadBody) -> dict[str, str]:
         """Solicitud pública de alta de una entidad (sin autenticación)."""
@@ -2348,11 +2494,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         admin = _is_admin(profile)
         with _connect(cfg) as conn:
             group_rows = conn.execute(
-                "SELECT g.*, gm.role, gm.musical_role_id FROM group_members gm "
+                "SELECT g.*, gm.role, gm.musical_role_id, "
+                "gm.voice_label AS my_voice_label, gm.voice_code AS my_voice_code, "
+                "gm.section_id AS my_section_id, gs.name AS my_section_name, "
+                "gm.is_section_leader AS my_is_section_leader, "
+                "gm.join_method AS my_join_method, gm.requested_at AS my_requested_at "
+                "FROM group_members gm "
                 "JOIN groups g ON g.id = gm.group_id "
+                "LEFT JOIN group_sections gs ON gs.id = gm.section_id "
                 "WHERE LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
                 "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
                 "AND gm.status = 'active' ORDER BY g.name",
+                (user_id,),
+            ).fetchall()
+            pending_rows = conn.execute(
+                "SELECT g.id AS group_id, g.name AS group_name, gm.requested_at, "
+                "gm.join_method, gm.voice_label, gm.section_id, gs.name AS section_name "
+                "FROM group_members gm JOIN groups g ON g.id = gm.group_id "
+                "LEFT JOIN group_sections gs ON gs.id = gm.section_id "
+                "WHERE LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
+                "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
+                "AND gm.status = 'pending' ORDER BY gm.requested_at DESC",
                 (user_id,),
             ).fetchall()
             group_ids = [row["id"] for row in group_rows]
@@ -2361,7 +2523,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 row["id"]: (
                     admin
                     or row["role"] == "manager"
-                    or _has_musical_director_role(conn, row["id"], row["musical_role_id"])
+                    or bool(row["my_is_section_leader"])
+                    or _has_preparation_role(conn, row["id"], row["musical_role_id"])
                 )
                 for row in group_rows
             }
@@ -2418,6 +2581,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
             "entities": [],
             "can_create_group": True,
+            "pending_requests": [dict(row) for row in pending_rows],
             "events": [
                 _event_dto(
                     row,
@@ -2528,6 +2692,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 (uuid.uuid4().hex, group_id, user_id, str(profile.get("name") or profile.get("nickname") or ""), now, now),
             )
             _seed_group_defaults(conn, group_id, now)
+            _group_space(conn, group_id)
             row = conn.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
         return _group_dto(row, "manager", True)
 
@@ -2684,10 +2849,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             before_admin_role = target["admin_role_id"]
             before_musical_role = target["musical_role_id"]
             before_section = target["section_id"]
+            before_section_leader = target["is_section_leader"]
             before_status = target["status"]
             updates = []
             values: list[Any] = []
-            for column in ("role", "voice_label", "admin_role_id", "musical_role_id", "section_id", "status"):
+            for column in (
+                "role", "voice_label", "admin_role_id", "musical_role_id",
+                "section_id", "is_section_leader", "status",
+            ):
                 value = getattr(body, column)
                 if value is not None:
                     updates.append(f"{column}=?")
@@ -2713,6 +2882,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail["musical_role"] = {"from": before_musical_role, "to": body.musical_role_id}
             if body.section_id != before_section:
                 detail["section"] = {"from": before_section, "to": body.section_id}
+            if (
+                body.is_section_leader is not None
+                and bool(body.is_section_leader) != bool(before_section_leader)
+            ):
+                detail["is_section_leader"] = {
+                    "from": bool(before_section_leader),
+                    "to": bool(body.is_section_leader),
+                }
             if body.status is not None and body.status != before_status:
                 detail["status"] = {"from": before_status, "to": body.status}
             if detail:
@@ -2784,42 +2961,135 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def join_group(
         body: JoinGroupBody, profile: dict[str, Any] = Depends(current_profile)
     ) -> dict[str, Any]:
+        """Solicita acceso a un grupo.
+
+        Con código de invitación válido el alta es inmediata. Sin código se crea
+        una solicitud ``pending`` que el responsable debe aprobar. El código va
+        después de la sección/voz en el formulario, pero aquí solo se valida.
+        """
         user_id = str(profile["user_id"])
-        code = body.code.strip().upper()
+        code = (body.code or "").strip().upper()
         now = utcnow()
+        display_name = str(profile.get("name") or profile.get("nickname") or "")
         with _connect(cfg) as conn:
-            group = conn.execute(
-                "SELECT * FROM groups WHERE join_code = ?", (code,)
-            ).fetchone()
-            if group is None:
-                raise HTTPException(status_code=404, detail="Invalid group code")
+            if code:
+                group = conn.execute(
+                    "SELECT * FROM groups WHERE join_code = ? AND status = 'active'",
+                    (code,),
+                ).fetchone()
+                if group is None:
+                    raise HTTPException(status_code=404, detail="Invalid group code")
+            elif body.group_id:
+                group = conn.execute(
+                    "SELECT * FROM groups WHERE id = ? AND status = 'active'",
+                    (body.group_id,),
+                ).fetchone()
+                if group is None:
+                    raise HTTPException(status_code=404, detail="Group not found")
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Indica un grupo o un código de invitación",
+                )
+            if body.section_id:
+                section = conn.execute(
+                    "SELECT 1 FROM group_sections WHERE id = ? AND group_id = ? AND active = 1",
+                    (body.section_id, group["id"]),
+                ).fetchone()
+                if section is None:
+                    raise HTTPException(status_code=400, detail="Section not found in this group")
             membership = conn.execute(
                 "SELECT * FROM group_members WHERE group_id = ? AND user_sub = ?",
                 (group["id"], user_id),
             ).fetchone()
+            accepted = bool(code)
+            target_status = "active" if accepted else "pending"
+            join_method = "code" if accepted else "request"
+            if membership is not None and membership["status"] == "active":
+                result = _group_dto(group, membership["role"], membership["role"] == "manager")
+                result.update({
+                    "status": "active",
+                    "join_method": membership["join_method"] or "legacy",
+                    "message": "Ya perteneces a este grupo.",
+                })
+                return result
+            if membership is not None and membership["status"] == "pending" and not accepted:
+                updates = ["updated_at = ?"]
+                values: list[Any] = [now]
+                if body.voice_label is not None:
+                    updates.append("voice_label = ?")
+                    values.append(body.voice_label)
+                if body.voice_code is not None:
+                    updates.append("voice_code = ?")
+                    values.append(body.voice_code)
+                if body.section_id is not None:
+                    updates.append("section_id = ?")
+                    values.append(body.section_id)
+                values.append(membership["id"])
+                conn.execute(
+                    f"UPDATE group_members SET {', '.join(updates)} WHERE id = ?",
+                    tuple(values),
+                )
+                result = _group_dto(group, "member", False)
+                result.update({
+                    "status": "pending",
+                    "join_method": membership["join_method"] or "request",
+                    "message": "Tu solicitud sigue pendiente de aprobación.",
+                })
+                return result
             if membership is None:
                 conn.execute(
                     "INSERT INTO group_members "
-                    "(id,group_id,user_sub,role,status,display_name,joined_at,updated_at) "
-                    "VALUES (?,?,?,'member','active',?,?,?)",
+                    "(id, group_id, user_sub, role, status, display_name, voice_code, "
+                    " voice_label, section_id, join_method, requested_at, joined_at, updated_at) "
+                    "VALUES (?,?,?,'member',?,?,?,?,?,?,?,?,?)",
                     (
-                        uuid.uuid4().hex,
-                        group["id"],
-                        user_id,
-                        str(profile.get("name") or profile.get("nickname") or ""),
-                        now,
-                        now,
+                        uuid.uuid4().hex, group["id"], user_id, target_status,
+                        display_name, body.voice_code, body.voice_label, body.section_id,
+                        join_method, now if not accepted else None, now, now,
                     ),
                 )
-                role = "member"
             else:
                 conn.execute(
-                    "UPDATE group_members SET status = 'active', display_name = ?, "
-                    "updated_at = ? WHERE id = ?",
-                    (str(profile.get("name") or profile.get("nickname") or ""), now, membership["id"]),
+                    "UPDATE group_members SET role = 'member', status = ?, display_name = ?, "
+                    "voice_code = COALESCE(?, voice_code), voice_label = COALESCE(?, voice_label), "
+                    "section_id = COALESCE(?, section_id), join_method = ?, requested_at = ?, "
+                    "granted_by = NULL, updated_at = ? WHERE id = ?",
+                    (
+                        target_status, display_name, body.voice_code, body.voice_label,
+                        body.section_id, join_method, now if not accepted else None,
+                        now, membership["id"],
+                    ),
                 )
-                role = membership["role"]
-        return _group_dto(group, role, role == "manager")
+            if accepted:
+                _group_space(conn, group["id"])
+            event_type = "member_joined" if accepted else "join_requested"
+            conn.execute(
+                "INSERT INTO activity_log (legacy_id, group_id, event_type, actor, from_status, "
+                "to_status, detail_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    _activity_legacy_id("mem", user_id), group["id"], event_type, user_id,
+                    membership["status"] if membership is not None else None,
+                    target_status,
+                    json.dumps({
+                        "join_method": join_method,
+                        "voice_label": body.voice_label,
+                        "section_id": body.section_id,
+                    }),
+                    now,
+                ),
+            )
+        result = _group_dto(group, "member", False)
+        result.update({
+            "status": target_status,
+            "join_method": join_method,
+            "message": (
+                "Te has unido al grupo con el código de invitación."
+                if accepted
+                else "Solicitud enviada. El responsable del grupo debe aprobarla."
+            ),
+        })
+        return result
 
     @app.get("/api/v1/groups/{group_id}/members")
     def group_members(
@@ -2840,7 +3110,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=403, detail="Not a member of this group")
             rows = conn.execute(
                 "SELECT user_sub, role, display_name, voice_label, voice_code, section, "
-                "admin_role_id, musical_role_id, section_id FROM group_members WHERE group_id = ? AND status = 'active' "
+                "admin_role_id, musical_role_id, section_id, is_section_leader "
+                "FROM group_members WHERE group_id = ? AND status = 'active' "
                 "ORDER BY role DESC, display_name, user_sub",
                 (group_id,),
             ).fetchall()
@@ -2883,9 +3154,106 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "musical_role_id": row["musical_role_id"],
                 "musical_role": role_map.get(row["musical_role_id"]) if row["musical_role_id"] else None,
                 "section_id": row["section_id"],
+                "is_section_leader": bool(row["is_section_leader"]),
             }
             for row in rows
         ]
+
+    @app.get("/api/v1/groups/{group_id}/join-requests")
+    def list_group_join_requests(
+        group_id: str, profile: dict[str, Any] = Depends(current_profile)
+    ) -> list[dict[str, Any]]:
+        """Solicitudes pendientes de acceso al grupo (solo responsable/admin)."""
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Only group managers can review join requests")
+            rows = conn.execute(
+                "SELECT gm.user_sub, gm.role, gm.voice_label, gm.voice_code, gm.section_id, "
+                "       gm.join_method, gm.requested_at, gm.updated_at, gs.name AS section_name "
+                "FROM group_members gm LEFT JOIN group_sections gs ON gs.id = gm.section_id "
+                "WHERE gm.group_id = ? AND gm.status = 'pending' "
+                "ORDER BY gm.requested_at, gm.user_sub",
+                (group_id,),
+            ).fetchall()
+            identities = _resolve_member_identities(conn, [row["user_sub"] for row in rows])
+        return [
+            {
+                "user_sub": row["user_sub"],
+                "name": (
+                    identities[row["user_sub"]].name
+                    if row["user_sub"] in identities
+                    else None
+                ),
+                "identity_verified": row["user_sub"] in identities,
+                "role": row["role"],
+                "voice_label": row["voice_label"],
+                "voice_code": row["voice_code"],
+                "section_id": row["section_id"],
+                "section_name": row["section_name"],
+                "join_method": row["join_method"] or "request",
+                "requested_at": row["requested_at"] or row["updated_at"],
+            }
+            for row in rows
+        ]
+
+    def _decide_join_request(
+        group_id: str,
+        user_sub: str,
+        profile: dict[str, Any],
+        *,
+        approve: bool,
+    ) -> dict[str, Any]:
+        actor_id = str(profile["user_id"])
+        now = utcnow()
+        target_status = "active" if approve else "rejected"
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, actor_id, profile):
+                raise HTTPException(status_code=403, detail="Only group managers can review join requests")
+            membership = conn.execute(
+                "SELECT * FROM group_members WHERE group_id = ? AND user_sub = ?",
+                (group_id, user_sub),
+            ).fetchone()
+            if membership is None:
+                raise HTTPException(status_code=404, detail="Join request not found")
+            if membership["status"] != "pending":
+                raise HTTPException(status_code=409, detail="Join request already resolved")
+            conn.execute(
+                "UPDATE group_members SET status = ?, granted_by = ?, updated_at = ? WHERE id = ?",
+                (target_status, actor_id, now, membership["id"]),
+            )
+            conn.execute(
+                "INSERT INTO activity_log (legacy_id, group_id, event_type, actor, from_status, "
+                "to_status, detail_json, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    _activity_legacy_id("mem", user_sub), group_id,
+                    "join_approved" if approve else "join_rejected",
+                    actor_id, "pending", target_status,
+                    json.dumps({
+                        "voice_label": membership["voice_label"],
+                        "section_id": membership["section_id"],
+                        "join_method": membership["join_method"],
+                    }),
+                    now,
+                ),
+            )
+        return {"user_sub": user_sub, "status": target_status}
+
+    @app.post("/api/v1/groups/{group_id}/join-requests/{user_sub}/approve")
+    def approve_group_join_request(
+        group_id: str,
+        user_sub: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        return _decide_join_request(group_id, user_sub, profile, approve=True)
+
+    @app.post("/api/v1/groups/{group_id}/join-requests/{user_sub}/reject")
+    def reject_group_join_request(
+        group_id: str,
+        user_sub: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        return _decide_join_request(group_id, user_sub, profile, approve=False)
 
     @app.get("/api/v1/admin/groups/{group_id}/members")
     def admin_list_group_members(
@@ -2912,7 +3280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if status:
                 rows = conn.execute(
                     "SELECT user_sub, role, status, display_name, admin_role_id, "
-                    "       musical_role_id, section_id, granted_by, joined_at, updated_at "
+                    "       musical_role_id, section_id, is_section_leader, granted_by, joined_at, updated_at "
                     "FROM group_members WHERE group_id = ? AND status = ? "
                     "ORDER BY status, role DESC, user_sub",
                     (group_id, status),
@@ -2920,7 +3288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 rows = conn.execute(
                     "SELECT user_sub, role, status, display_name, admin_role_id, "
-                    "       musical_role_id, section_id, granted_by, joined_at, updated_at "
+                    "       musical_role_id, section_id, is_section_leader, granted_by, joined_at, updated_at "
                     "FROM group_members WHERE group_id = ? "
                     "ORDER BY status, role DESC, user_sub",
                     (group_id,),
@@ -2998,12 +3366,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             member_id = uuid.uuid4().hex
             conn.execute(
                 "INSERT INTO group_members "
-                "(id, group_id, user_sub, role, status, display_name, admin_role_id, musical_role_id, section_id, granted_by, joined_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "(id, group_id, user_sub, role, status, display_name, admin_role_id, musical_role_id, section_id, is_section_leader, granted_by, joined_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     member_id, group_id, canonical_sub, body.role, "active",
                     identity.name, body.admin_role_id, body.musical_role_id,
-                    body.section_id, user_id, now, now,
+                    body.section_id, 1 if body.is_section_leader else 0, user_id, now, now,
                 ),
             )
             # Activity log
@@ -3896,13 +4264,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rows = conn.execute(
                 "SELECT g.id, g.name, g.kind, "
                 "EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id "
-                "AND gm.user_sub=? AND gm.status='active') AS joined "
+                "AND gm.user_sub=? AND gm.status='active') AS joined, "
+                "EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id "
+                "AND gm.user_sub=? AND gm.status='pending') AS pending "
                 "FROM groups g WHERE g.status='active' ORDER BY g.name",
-                (user_id,),
+                (user_id, user_id),
             ).fetchall()
+            section_rows = conn.execute(
+                "SELECT group_id, id, name FROM group_sections "
+                "WHERE active = 1 ORDER BY sort_order, name"
+            ).fetchall()
+        sections_by_group: dict[str, list[dict[str, str]]] = {}
+        for section in section_rows:
+            sections_by_group.setdefault(section["group_id"], []).append(
+                {"id": section["id"], "name": section["name"]}
+            )
         return [
             {"id": row["id"], "name": row["name"], "kind": row["kind"],
-             "joined": bool(row["joined"])}
+             "joined": bool(row["joined"]), "pending": bool(row["pending"]),
+             "sections": sections_by_group.get(row["id"], [])}
             for row in rows
         ]
     # ===== Mantenimiento administrativo de grupos y miembros =====
@@ -4075,12 +4455,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conn.execute(
                 "INSERT INTO group_members "
                 "(id, group_id, user_sub, role, status, display_name, "
-                " admin_role_id, musical_role_id, section_id, granted_by, joined_at, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                " admin_role_id, musical_role_id, section_id, is_section_leader, "
+                " granted_by, joined_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     member_id, group_id, canonical_sub, ORDINARY_MEMBER_ROLE, "active",
                     identity.name,
                     body.admin_role_id, body.musical_role_id, body.section_id,
+                    1 if body.is_section_leader else 0,
                     actor_id, now, now,
                 ),
             )
@@ -5554,12 +5936,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "SELECT * FROM spaces ORDER BY created_at DESC"
                 ).fetchall()
             else:
+                # Cada grupo debe tener su espacio-proyecto desde que se crea o
+                # se pertenece a el; se repara de forma idempotente si faltara.
+                group_rows = conn.execute(
+                    "SELECT g.id FROM group_members gm JOIN groups g ON g.id = gm.group_id "
+                    "WHERE LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
+                    "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
+                    "AND gm.status = 'active'",
+                    (user_id,),
+                ).fetchall()
+                for group_row in group_rows:
+                    _group_space(conn, group_row["id"])
                 # owner_sub concede visibilidad en espacios personales y
                 # proyectos privados. Los espacios colectivos dependen de la
                 # membresía activa: quien abandona o es expulsado deja de verlos.
                 rows = conn.execute(
                     """
-                    SELECT s.* FROM spaces s
+                    SELECT s.*,
+                        (SELECT gm.voice_label FROM group_members gm
+                         WHERE gm.group_id = s.group_id AND gm.status = 'active'
+                           AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) =
+                               LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))
+                         LIMIT 1) AS my_voice_label,
+                        (SELECT gm.voice_code FROM group_members gm
+                         WHERE gm.group_id = s.group_id AND gm.status = 'active'
+                           AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) =
+                               LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))
+                         LIMIT 1) AS my_voice_code,
+                        (SELECT gm.section_id FROM group_members gm
+                         WHERE gm.group_id = s.group_id AND gm.status = 'active'
+                           AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) =
+                               LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))
+                         LIMIT 1) AS my_section_id,
+                        (SELECT gm.is_section_leader FROM group_members gm
+                         WHERE gm.group_id = s.group_id AND gm.status = 'active'
+                           AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) =
+                               LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))
+                         LIMIT 1) AS my_is_section_leader
+                    FROM spaces s
                     WHERE (
                             s.space_type = 'personal'
                             OR (s.space_type = 'project' AND s.group_id IS NULL)
@@ -5575,7 +5989,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            ))
                     ORDER BY s.created_at DESC
                     """,
-                    (user_id, user_id),
+                    (user_id, user_id, user_id, user_id, user_id, user_id),
                 ).fetchall()
         return [_space_dto(row) for row in rows]
 
@@ -5778,6 +6192,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "description": row["description"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            # Perfil musical del usuario en el grupo del espacio (si aplica).
+            "my_voice_label": _row_optional(row, "my_voice_label"),
+            "my_voice_code": _row_optional(row, "my_voice_code"),
+            "my_section_id": _row_optional(row, "my_section_id"),
+            "my_is_section_leader": bool(_row_optional(row, "my_is_section_leader") or 0),
         }
 
     # ===== preparation_works helpers =====
@@ -5984,7 +6403,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         with _connect(cfg) as conn:
             _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             return _preparation_work_dto(_update_prep_work(conn, space_id, work_id, body))
 
@@ -6001,7 +6420,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         with _connect(cfg) as conn:
             _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             conn.execute("DELETE FROM preparation_works WHERE id = ? AND space_id = ?",
@@ -6067,7 +6486,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             space = _group_space(conn, group_id)
             if space is None:
                 raise HTTPException(status_code=404, detail="Group not found")
-            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+            if not _can_edit_space_preparation(conn, space["id"], user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             return _preparation_work_dto(_update_prep_work(conn, space["id"], work_id, body))
 
@@ -6082,7 +6501,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             space = _group_space(conn, group_id)
             if space is None:
                 raise HTTPException(status_code=404, detail="Group not found")
-            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+            if not _can_edit_space_preparation(conn, space["id"], user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space["id"], work_id)
             conn.execute("DELETE FROM preparation_works WHERE id = ? AND space_id = ?",
@@ -6293,6 +6712,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "       f.name AS name, f.original_name AS original_name, "
             "       f.display_name AS display_name, f.mime_type AS mime_type, "
             "       f.size_bytes AS size_bytes, f.sha256 AS sha256, "
+            "       f.resource_id AS resource_id, r.work_id AS work_id, "
             "       r.part_label AS part_label, "
             "       r.group_id AS resource_group_id, "
             "       r.group_section_id AS resource_section_id "
@@ -6390,7 +6810,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             space = _group_space(conn, group_id)
             if space is None:
                 raise HTTPException(status_code=404, detail="Group not found")
-            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+            if not _can_edit_space_preparation(conn, space["id"], user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             work = _require_prep_work(conn, space["id"], work_id)
 
@@ -6450,7 +6870,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         with _connect(cfg) as conn:
             space = _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             work = _require_prep_work(conn, space_id, work_id)
             uploaded: list[dict[str, Any]] = []
@@ -6612,7 +7032,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             space = _group_space(conn, group_id)
             if space is None:
                 raise HTTPException(status_code=404, detail="Group not found")
-            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+            if not _can_edit_space_preparation(conn, space["id"], user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space["id"], work_id)
             row = conn.execute(
@@ -6663,7 +7083,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         item_id = uuid.uuid4().hex
         with _connect(cfg) as conn:
             space = _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             # Coherencia Work -> Resource (además de la FK compuesta de la BD).
@@ -6713,7 +7133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = utcnow()
         with _connect(cfg) as conn:
             _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             item = conn.execute(
@@ -6750,7 +7170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         with _connect(cfg) as conn:
             _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             item = conn.execute(
@@ -6815,7 +7235,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         file_ref_id = uuid.uuid4().hex
         with _connect(cfg) as conn:
             space = _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             work = _require_prep_work(conn, space_id, work_id)
             # Validar existencia y acceso al archivo
@@ -6864,7 +7284,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         with _connect(cfg) as conn:
             _require_space(conn, space_id)
-            if not _can_manage_space_preparation(conn, space_id, user_id, profile):
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             file_ref = conn.execute(
@@ -6884,12 +7304,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "id": row["id"],
             "preparation_work_id": row["preparation_work_id"] if "preparation_work_id" in keys else None,
             "file_id": row["file_id"],
+            "resource_id": row["resource_id"] if "resource_id" in keys else None,
+            "work_id": row["work_id"] if "work_id" in keys else None,
             # Compatibilidad con el contrato histórico (name/original_name)
             "name": row["name"] if "name" in keys else None,
             "original_name": row["original_name"] if "original_name" in keys else None,
             "display_name": row["display_name"] if "display_name" in keys else None,
             "mime_type": row["mime_type"] if "mime_type" in keys else None,
             "size_bytes": row["size_bytes"] if "size_bytes" in keys else None,
+            "sha256": row["sha256"] if "sha256" in keys else None,
             "part_label": row["part_label"] if "part_label" in keys else None,
             "purpose": row["purpose"],
             "sort_order": row["sort_order"],
@@ -6900,3 +7323,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 app = create_app()
+
+
