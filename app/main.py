@@ -25,7 +25,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import Settings
@@ -452,8 +452,16 @@ class PreparationWorkItemUpdateBody(BaseModel):
 # ===== Preparation work files models =====
 class PreparationWorkFileBody(BaseModel):
     file_id: str = Field(min_length=1, max_length=191)
-    purpose: Literal["score", "part", "lyrics", "audio", "video", "other"] = "other"
+    purpose: Literal["score", "part", "lyrics", "audio", "video", "midi", "reference", "other"] = "other"
     sort_order: int = Field(default=0, ge=0)
+    preparation_work_item_id: str | None = Field(default=None, max_length=191)
+
+
+class PreparationWorkFileUpdateBody(BaseModel):
+    purpose: Literal["score", "part", "lyrics", "audio", "video", "midi", "reference", "other"] | None = None
+    sort_order: int | None = Field(default=None, ge=0)
+    # null explícito desasocia la canción y deja el archivo como general del trabajo.
+    preparation_work_item_id: str | None = Field(default=None, max_length=191)
 
 
 def _roles(profile: dict[str, Any]) -> set[str]:
@@ -1506,6 +1514,51 @@ def _read_private(settings: Settings, pointer: str) -> bytes:
     return target.read_bytes()
 
 
+def _parse_byte_range(value: str, size: int) -> tuple[int, int] | None:
+    """Interpreta `Range: bytes=...` para un fichero de tamaño conocido.
+
+    Devuelve (inicio, fin) inclusivos, o None si no hay Range. Lanza ValueError
+    si el rango es sintácticamente inválido o no se puede satisfacer.
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", text)
+    if match is None:
+        raise ValueError("invalid range")
+    start_raw, end_raw = match.groups()
+    if not start_raw and not end_raw:
+        raise ValueError("invalid range")
+    if size <= 0:
+        raise ValueError("empty file")
+    if not start_raw:
+        suffix = int(end_raw)
+        if suffix <= 0:
+            raise ValueError("invalid suffix")
+        start = max(size - suffix, 0)
+        end = size - 1
+    else:
+        start = int(start_raw)
+        end = int(end_raw) if end_raw else size - 1
+        if end >= size:
+            end = size - 1
+    if start >= size or start > end:
+        raise ValueError("unsatisfiable range")
+    return start, end
+
+
+def _iter_file_range(path: Path, start: int, length: int, chunk_size: int = 64 * 1024):
+    with path.open("rb") as handle:
+        handle.seek(start)
+        remaining = length
+        while remaining > 0:
+            chunk = handle.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or Settings.load()
     @asynccontextmanager
@@ -1813,6 +1866,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     @app.post("/api/v1/auth/native/login")
+    @app.post("/api/v1/auth/login/native")
     def native_login(body: LoginBody) -> dict[str, Any]:
         """Login para clientes nativos: tokens en JSON, sin cookies."""
         status_code, doc = auth_call(
@@ -1835,6 +1889,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _native_tokens(doc, profile)
 
     @app.post("/api/v1/auth/native/refresh")
+    @app.post("/api/v1/auth/refresh/native")
     def native_refresh(body: NativeRefreshBody) -> dict[str, Any]:
         """Rotación de refresh token para clientes nativos (sin cookie)."""
         status_code, doc = auth_call(
@@ -1851,6 +1906,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _native_tokens(doc)
 
     @app.post("/api/v1/auth/native/logout")
+    @app.post("/api/v1/auth/logout/native")
     def native_logout(
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
@@ -5111,6 +5167,99 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         data, _ = osap_call("GET", f"/api/v1/representations/{quote(representation_id, safe='')}", token=token)
         return data
 
+    @app.get("/api/v1/catalog/representations/{representation_id}/download")
+    def catalog_representation_download(
+        representation_id: str,
+        request: Request,
+        user: Principal = Depends(current_user),
+        authorization: str | None = Header(default=None),
+    ) -> Response:
+        """Descarga directa de la representación OSAP elegida en el catálogo.
+
+        No guarda ni duplica el fichero en Chorus: reenvía el Bearer del usuario
+        y devuelve el binario en streaming, incluyendo Range si el origen lo
+        soporta. Nunca se devuelve HTML/JSON como si fuera una partitura.
+        """
+        token = authorization[7:].strip() if authorization else None
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        if not cfg.osap_api_base_url:
+            raise HTTPException(status_code=503, detail="OSAP API is not configured")
+        url = (
+            cfg.osap_api_base_url.rstrip("/")
+            + f"/api/v1/representations/{quote(representation_id, safe='')}/download"
+        )
+        headers = {"Authorization": f"Bearer {token}"}
+        range_header = request.headers.get("range")
+        if range_header:
+            headers["Range"] = range_header
+        client = httpx.Client(timeout=cfg.osap_timeout_seconds, follow_redirects=True)
+        try:
+            upstream = client.send(client.build_request("GET", url, headers=headers), stream=True)
+        except httpx.HTTPError as exc:
+            client.close()
+            raise HTTPException(status_code=502, detail="OSAP API unavailable") from exc
+
+        if upstream.status_code == 416:
+            response_headers = {
+                key: upstream.headers[key]
+                for key in ("content-range", "accept-ranges")
+                if key in upstream.headers
+            }
+            upstream.close()
+            client.close()
+            return Response(status_code=416, headers=response_headers)
+
+        if upstream.status_code >= 400:
+            raw = upstream.read()
+            upstream.close()
+            client.close()
+            detail = "OSAP representation download failed"
+            try:
+                doc = json.loads(raw)
+            except (TypeError, ValueError):
+                doc = None
+            if isinstance(doc, dict):
+                error = doc.get("error") or {}
+                detail = str(
+                    doc.get("detail")
+                    or (error.get("message") if isinstance(error, dict) else None)
+                    or doc.get("message")
+                    or detail
+                )
+            code = upstream.status_code if upstream.status_code in {400, 401, 403, 404, 409, 422, 429} else 502
+            raise HTTPException(status_code=code, detail=detail)
+
+        content_type = upstream.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if not content_type or content_type in {"text/html", "application/xhtml+xml", "application/json"}:
+            upstream.close()
+            client.close()
+            raise HTTPException(status_code=502, detail="OSAP returned a non-binary representation")
+
+        response_headers: dict[str, str] = {}
+        for key in ("content-length", "content-range", "accept-ranges", "content-disposition"):
+            if key in upstream.headers:
+                response_headers[key] = upstream.headers[key]
+        if "content-disposition" not in response_headers:
+            response_headers["content-disposition"] = (
+                f'attachment; filename="{_safe_name(representation_id)}"'
+            )
+
+        def body():
+            try:
+                for chunk in upstream.iter_bytes():
+                    yield chunk
+            finally:
+                upstream.close()
+                client.close()
+
+        return StreamingResponse(
+            body(),
+            status_code=upstream.status_code,
+            media_type=content_type,
+            headers=response_headers,
+        )
+
     @app.post("/api/v1/drafts", status_code=201)
     def create_draft(body: DraftBody, user: Principal = Depends(current_user)) -> dict[str, Any]:
         now = utcnow()
@@ -6519,12 +6668,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def _stream_stored_file(row: dict[str, Any], download_name: str,
                             inline: bool = False, request: Request | None = None) -> Response:
-        """Sirve un archivo a partir de su registro en ``files``.
+        """Sirve un archivo de ``files`` por streaming, con Range opcional.
 
-        La autorización se comprueba siempre antes de llamar aquí.
-        Con ``inline`` se usa como medio para verlo o escucharlo en el
-        navegador (y se admite Range para audio y vídeo); por defecto se
-        descarga, que es el comportamiento histórico.
+        La autorización se comprueba siempre antes de llamar aquí. El fichero
+        nunca se carga completo en memoria: tanto la descarga como el visor
+        leen por bloques. ``Range`` se revalida contra el tamaño real y no
+        puede saltarse las restricciones de sección.
         """
         pointer = str(row["storage_pointer"] or "")
         if not pointer:
@@ -6545,42 +6694,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         mime_type = row["mime_type"] if "mime_type" in row.keys() else None
         mime_type = mime_type or "application/octet-stream"
-        if not inline:
-            return Response(
-                content=resolved.read_bytes(),
-                media_type=mime_type,
-                headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
-            )
-
         size = resolved.stat().st_size
         range_header = request.headers.get("range") if request is not None else None
-        if range_header:
-            match = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
-            if match:
-                start_raw, end_raw = match.groups()
-                start = int(start_raw) if start_raw else 0
-                end = int(end_raw) if end_raw else size - 1
-                end = min(end, size - 1)
-                if start > end:
-                    raise HTTPException(status_code=416, detail="Invalid range")
-                with resolved.open("rb") as handle:
-                    handle.seek(start)
-                    chunk = handle.read(end - start + 1)
-                return Response(
-                    content=chunk,
-                    status_code=206,
-                    media_type=mime_type,
-                    headers={
-                        "Content-Disposition": "inline",
-                        "Accept-Ranges": "bytes",
-                        "Content-Range": f"bytes {start}-{end}/{size}",
-                        "Content-Length": str(len(chunk)),
-                    },
-                )
-        return Response(
-            content=resolved.read_bytes(),
+
+        try:
+            byte_range = _parse_byte_range(range_header or "", size)
+        except ValueError:
+            return Response(
+                status_code=416,
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Content-Range": f"bytes */{size}",
+                },
+            )
+
+        disposition = "inline" if inline else "attachment"
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Disposition": f'{disposition}; filename="{download_name}"',
+        }
+        if byte_range is None:
+            start, end = 0, size - 1
+            status_code = 200
+        else:
+            start, end = byte_range
+            status_code = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = max(end - start + 1, 0)
+        headers["Content-Length"] = str(length)
+
+        return StreamingResponse(
+            _iter_file_range(resolved, start, length),
+            status_code=status_code,
             media_type=mime_type,
-            headers={"Content-Disposition": "inline", "Accept-Ranges": "bytes"},
+            headers=headers,
         )
 
     def _ensure_prep_file_container(conn, work: dict[str, Any], user_id: str) -> str:
@@ -6597,6 +6744,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return container_id
 
+    def _validate_prep_item(conn, work_id: str, item_id: str | None) -> None:
+        """El item, si se informa, debe pertenecer al mismo trabajo de preparación."""
+        if not item_id:
+            return
+        row = conn.execute(
+            "SELECT 1 FROM preparation_work_items WHERE id = ? AND preparation_work_id = ?",
+            (item_id, work_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Preparation work item does not belong to this work",
+            )
+
     def _register_prep_file(
         conn,
         space: dict[str, Any],
@@ -6609,6 +6770,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         purpose: str,
         sort_order: int = 0,
         part_label: str | None = None,
+        preparation_work_item_id: str | None = None,
     ) -> dict[str, Any]:
         """Registra un archivo en el modelo unificado.
 
@@ -6617,6 +6779,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         y ``file_id`` (File de Chorus).
         """
         now = utcnow()
+        _validate_prep_item(conn, work["id"], preparation_work_item_id)
         container_id = _ensure_prep_file_container(conn, work, user_id)
 
         resource_id = uuid.uuid4().hex
@@ -6656,9 +6819,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ref_id = uuid.uuid4().hex
         conn.execute(
             "INSERT INTO preparation_work_files "
-            "(id, preparation_work_id, file_id, purpose, sort_order, created_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (ref_id, work["id"], file_id, purpose, sort_order, now),
+            "(id, preparation_work_id, file_id, preparation_work_item_id, purpose, sort_order, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (ref_id, work["id"], file_id, preparation_work_item_id, purpose, sort_order, now),
         )
         return _prep_file_ref_by_id(conn, ref_id)
 
@@ -6666,11 +6829,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """DTO completo de una referencia (incluye metadatos del File y la Resource)."""
         row = conn.execute(
             "SELECT pwf.id AS id, pwf.preparation_work_id AS preparation_work_id, "
-            "       pwf.file_id AS file_id, pwf.purpose AS purpose, "
+            "       pwf.file_id AS file_id, pwf.preparation_work_item_id, "
+            "       pwf.purpose AS purpose, "
             "       pwf.sort_order AS sort_order, pwf.created_at AS created_at, "
             "       f.name AS name, f.original_name AS original_name, "
             "       f.display_name AS display_name, f.mime_type AS mime_type, "
             "       f.size_bytes AS size_bytes, f.sha256 AS sha256, "
+            "       f.resource_id AS resource_id, r.work_id AS work_id, "
             "       r.part_label AS part_label "
             "FROM preparation_work_files pwf "
             "JOIN files f ON f.id = pwf.file_id "
@@ -6707,7 +6872,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                          profile: dict[str, Any]) -> list[dict[str, Any]]:
         """Lista los archivos del trabajo filtrando por autorización de sección."""
         rows = conn.execute(
-            "SELECT pwf.id AS id, pwf.file_id AS file_id, pwf.purpose AS purpose, "
+            "SELECT pwf.id AS id, pwf.file_id AS file_id, "
+            "       pwf.preparation_work_item_id AS preparation_work_item_id, "
+            "       pwf.purpose AS purpose, "
             "       pwf.sort_order AS sort_order, pwf.created_at AS created_at, "
             "       f.name AS name, f.original_name AS original_name, "
             "       f.display_name AS display_name, f.mime_type AS mime_type, "
@@ -6837,6 +7004,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     purpose=purpose,
                     sort_order=i,
                     part_label=part_info.get("part_label"),
+                    preparation_work_item_id=part_info.get("preparation_work_item_id"),
                 )
                 uploaded.append(dto)
 
@@ -6896,6 +7064,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     purpose=purpose,
                     sort_order=i,
                     part_label=part_info.get("part_label"),
+                    preparation_work_item_id=part_info.get("preparation_work_item_id"),
                 ))
         return {
             "work_id": work_id,
@@ -6928,6 +7097,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         group_id: str,
         work_id: str,
         file_name: str,
+        request: Request,
         profile: dict[str, Any] = Depends(current_profile),
     ) -> Response:
         """Descarga por nombre (ruta histórica). Resuelve el File canónico.
@@ -6944,7 +7114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space["id"], work_id)
             return _stream_prep_file(
-                conn, space, work_id, user_id, profile, file_name=file_name
+                conn, space, work_id, user_id, profile, file_name=file_name, request=request
             )
 
 
@@ -6953,6 +7123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         space_id: str,
         work_id: str,
         file_id: str,
+        request: Request,
         profile: dict[str, Any] = Depends(current_profile),
     ) -> Response:
         """Descarga por identificador estable de File (modelo unificado)."""
@@ -6963,7 +7134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             return _stream_prep_file(
-                conn, space, work_id, user_id, profile, file_id=file_id
+                conn, space, work_id, user_id, profile, file_id=file_id, request=request
             )
 
 
@@ -7051,6 +7222,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
     # ===== preparation_work_items endpoints =====
+    def _prep_item_enriched(conn, item_id: str) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT i.*, w.title AS work_title, pw.composer AS work_composer, "
+            "       r.title AS resource_title, r.resource_type AS resource_type, "
+            "       r.version_label AS version_label, r.part_label AS part_label "
+            "FROM preparation_work_items i "
+            "LEFT JOIN works w ON w.id = i.work_id "
+            "LEFT JOIN resources r ON r.id = i.resource_id "
+            "LEFT JOIN preparation_works pw ON pw.id = i.preparation_work_id "
+            "WHERE i.id = ?",
+            (item_id,),
+        ).fetchone()
+        return _preparation_work_item_dto(row)
+
     @app.get("/api/v1/spaces/{space_id}/preparation-works/{work_id}/items")
     def list_preparation_work_items(
         space_id: str,
@@ -7065,7 +7250,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=403, detail="Access denied")
             _require_prep_work(conn, space_id, work_id)
             rows = conn.execute(
-                "SELECT * FROM preparation_work_items WHERE preparation_work_id = ? ORDER BY sort_order, id",
+                "SELECT i.*, w.title AS work_title, pw.composer AS work_composer, "
+                "       r.title AS resource_title, r.resource_type AS resource_type, "
+                "       r.version_label AS version_label, r.part_label AS part_label "
+                "FROM preparation_work_items i "
+                "LEFT JOIN works w ON w.id = i.work_id "
+                "LEFT JOIN resources r ON r.id = i.resource_id "
+                "LEFT JOIN preparation_works pw ON pw.id = i.preparation_work_id "
+                "WHERE i.preparation_work_id = ? ORDER BY i.sort_order, i.id",
                 (work_id,),
             ).fetchall()
         return [_preparation_work_item_dto(row) for row in rows]
@@ -7115,10 +7307,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     body.sort_order, "pending", body.notes, now, now,
                 ),
             )
-            row = conn.execute(
-                "SELECT * FROM preparation_work_items WHERE id = ?", (item_id,)
-            ).fetchone()
-        return _preparation_work_item_dto(row)
+            result = _prep_item_enriched(conn, item_id)
+        return result
 
     @app.patch("/api/v1/spaces/{space_id}/preparation-works/{work_id}/items/{item_id}")
     def update_preparation_work_item(
@@ -7146,7 +7336,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 body, _PREP_ITEM_UPDATABLE_COLUMNS, _PREP_ITEM_NON_NULL_COLUMNS
             )
             if not updates:
-                return _preparation_work_item_dto(item)
+                return _prep_item_enriched(conn, item_id)
             updates.append("updated_at = ?")
             values.append(now)
             values.append(item_id)
@@ -7154,10 +7344,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"UPDATE preparation_work_items SET {', '.join(updates)} WHERE id = ?",
                 tuple(values),
             )
-            row = conn.execute(
-                "SELECT * FROM preparation_work_items WHERE id = ?", (item_id,)
-            ).fetchone()
-        return _preparation_work_item_dto(row)
+            result = _prep_item_enriched(conn, item_id)
+        return result
 
     @app.delete("/api/v1/spaces/{space_id}/preparation-works/{work_id}/items/{item_id}")
     def delete_preparation_work_item(
@@ -7185,6 +7373,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     def _preparation_work_item_dto(row: dict[str, Any]) -> dict[str, Any]:
+        keys = row.keys()
+        work_title = row["work_title"] if "work_title" in keys else None
+        resource_title = row["resource_title"] if "resource_title" in keys else None
+        custom_title = row["custom_title"]
         return {
             "id": row["id"],
             "preparation_work_id": row["preparation_work_id"],
@@ -7192,12 +7384,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "resource_id": row["resource_id"],
             "voice_label": row["voice_label"],
             "instrument": row["instrument"],
-            "custom_title": row["custom_title"],
+            "custom_title": custom_title,
             "sort_order": row["sort_order"],
             "status": row["status"],
             "notes": row["notes"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            # Datos descriptivos para que el cliente no haga N+1.
+            "work_title": work_title,
+            "composer": row["work_composer"] if "work_composer" in keys else None,
+            "resource_title": resource_title,
+            "resource_type": row["resource_type"] if "resource_type" in keys else None,
+            "version_label": row["version_label"] if "version_label" in keys else None,
+            "part_label": row["part_label"] if "part_label" in keys else None,
+            "display_title": custom_title or work_title or resource_title,
         }
 
     # ===== preparation_work_files endpoints =====
@@ -7249,26 +7449,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status_code=403,
                     detail="Not allowed to attach this file to this space"
                 )
+            _validate_prep_item(conn, work_id, body.preparation_work_item_id)
             conn.execute(
                 "INSERT INTO preparation_work_files "
-                "(id, preparation_work_id, file_id, purpose, sort_order, created_at) "
-                "VALUES (?,?,?,?,?,?)",
-                (file_ref_id, work_id, body.file_id, body.purpose, body.sort_order, now),
+                "(id, preparation_work_id, file_id, preparation_work_item_id, "
+                " purpose, sort_order, created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    file_ref_id, work_id, body.file_id, body.preparation_work_item_id,
+                    body.purpose, body.sort_order, now,
+                ),
             )
-            row = conn.execute(
-                "SELECT pwf.id AS id, pwf.preparation_work_id AS preparation_work_id, "
-                "       pwf.file_id AS file_id, pwf.purpose AS purpose, "
-                "       pwf.sort_order AS sort_order, pwf.created_at AS created_at, "
-                "       f.name AS name, f.original_name AS original_name, "
-                "       f.display_name AS display_name, f.mime_type AS mime_type, "
-                "       f.size_bytes AS size_bytes, r.part_label AS part_label "
-                "FROM preparation_work_files pwf "
-                "JOIN files f ON f.id = pwf.file_id "
-                "LEFT JOIN resources r ON r.id = f.resource_id "
-                "WHERE pwf.id = ?",
-                (file_ref_id,),
+            return _prep_file_ref_by_id(conn, file_ref_id)
+
+    @app.patch("/api/v1/spaces/{space_id}/preparation-works/{work_id}/files/{file_ref_id}")
+    def update_preparation_work_file(
+        space_id: str,
+        work_id: str,
+        file_ref_id: str,
+        body: PreparationWorkFileUpdateBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        """Modifica metadatos y asociación opcional archivo → canción."""
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            _require_space(conn, space_id)
+            if not _can_edit_space_preparation(conn, space_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Access denied")
+            _require_prep_work(conn, space_id, work_id)
+            ref = conn.execute(
+                "SELECT 1 FROM preparation_work_files WHERE id = ? AND preparation_work_id = ?",
+                (file_ref_id, work_id),
             ).fetchone()
-        return _preparation_work_file_dto(row)
+            if ref is None:
+                raise HTTPException(status_code=404, detail="File reference not found")
+            if "preparation_work_item_id" in body.model_fields_set:
+                _validate_prep_item(conn, work_id, body.preparation_work_item_id)
+            updates, values = _apply_patch_fields(
+                body,
+                ("purpose", "sort_order", "preparation_work_item_id"),
+                frozenset({"purpose", "sort_order"}),
+            )
+            if updates:
+                values.append(file_ref_id)
+                conn.execute(
+                    f"UPDATE preparation_work_files SET {', '.join(updates)} WHERE id = ?",
+                    tuple(values),
+                )
+            return _prep_file_ref_by_id(conn, file_ref_id)
 
     @app.delete("/api/v1/spaces/{space_id}/preparation-works/{work_id}/files/{file_ref_id}")
     def remove_preparation_work_file(
@@ -7303,6 +7531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "id": row["id"],
             "preparation_work_id": row["preparation_work_id"] if "preparation_work_id" in keys else None,
+            "preparation_work_item_id": row["preparation_work_item_id"] if "preparation_work_item_id" in keys else None,
             "file_id": row["file_id"],
             "resource_id": row["resource_id"] if "resource_id" in keys else None,
             "work_id": row["work_id"] if "work_id" in keys else None,
@@ -7323,5 +7552,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 app = create_app()
+
+
+
 
 

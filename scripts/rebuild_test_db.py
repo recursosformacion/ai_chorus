@@ -60,6 +60,7 @@ MIGRATIONS = [
     "045_group_member_join_requests.sql",
     "046_group_member_section_leader.sql",
     "047_section_leader_role.sql",
+    "048_prep_file_item.sql",
     # 009_legacy_baseline NO se ejecuta en reconstrucción desde cero
 ]
 
