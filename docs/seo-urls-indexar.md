@@ -38,8 +38,8 @@ manuales y “Solicitar indexación” es una sugerencia, no una garantía.
 - Las 8 fichas de compositor ya estaban en los sub-sitemaps de personas.
 - Las 12 obras no entraban en el sitemap curado por no alcanzar el umbral de campos
   ricos. Desde 2026-12-02 están en `https://app.openmusicrepository.com/sitemaps/priority-1.xml`.
-- Sitemap reenviado a Search Console el 2026-12-02 17:50 UTC; queda pendiente de
-  descarga por Google (`isPending=true`, 0 errores/avisos).
+- Sitemap reenviado a Search Console el 2026-12-02 17:50 UTC. Google lo descargó a
+  las 17:50:45 UTC (`isPending=false`, 0 errores/avisos).
 
 ## Notas
 
