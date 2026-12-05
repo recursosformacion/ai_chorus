@@ -6080,6 +6080,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         admin = _is_admin(profile)
         with _connect(cfg) as conn:
+            if not admin:
+                _ensure_personal_space(conn, user_id, profile)
             if admin:
                 rows = conn.execute(
                     "SELECT * FROM spaces ORDER BY created_at DESC"
@@ -6339,6 +6341,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             row = conn.execute("SELECT * FROM spaces WHERE id = ?", (space_id,)).fetchone()
         return _space_dto(row)
+
+    def _ensure_personal_space(conn, user_id: str, profile: dict[str, Any]) -> None:
+        """Crea el espacio personal mínimo si el usuario aún no tiene ninguno.
+
+        Es idempotente y no sustituye a los proyectos que cree el usuario.
+        """
+        existing = conn.execute(
+            "SELECT id FROM spaces WHERE owner_sub = ? "
+            "AND group_id IS NULL AND space_type IN ('personal','project') LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if existing is not None:
+            return
+        raw = str(profile.get("name") or profile.get("nickname") or "").strip()
+        if not raw:
+            raw = str(profile.get("email") or "").split("@")[0].replace(".", " ").replace("_", " ")
+        name = raw.strip() or "Mi espacio"
+        now = utcnow()
+        try:
+            conn.execute(
+                "INSERT INTO spaces "
+                "(id, space_type, owner_sub, group_id, name, description, created_at, updated_at) "
+                "VALUES (?, 'project', ?, NULL, ?, 'Espacio personal', ?, ?)",
+                (uuid.uuid4().hex, user_id, name.title()[:160], now, now),
+            )
+        except Exception:
+            # Otra petición simultánea pudo crearlo; la comprobación siguiente
+            # evita duplicados en el caso normal.
+            conn.execute(
+                "SELECT id FROM spaces WHERE owner_sub = ? "
+                "AND group_id IS NULL AND space_type IN ('personal','project') LIMIT 1",
+                (user_id,),
+            ).fetchone()
 
     def _space_dto(row: dict[str, Any]) -> dict[str, Any]:
         return {
