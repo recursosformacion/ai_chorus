@@ -1974,6 +1974,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             profile["avatar_url"] = f"/api/v1/auth/users/{user_id}/avatar"
         return profile
 
+    def _sync_entity_groups(conn, profile: dict[str, Any], user_id: str) -> None:
+        """Vincula al usuario con grupos cuyo entity_id coincide con una entidad
+        aprobada de osap-auth.
+
+        La pertenencia a un coro en OSAP no obliga a volver a solicitar acceso
+        en Chorus. Es idempotente y sólo añade el rol de miembro si falta.
+        """
+        memberships = _approved_memberships(profile)
+        if not memberships:
+            return
+        now = utcnow()
+        display = str(profile.get("name") or profile.get("nickname") or "")
+        for membership in memberships:
+            raw_entity = str(membership.get("entity_id") or "").strip()
+            if not raw_entity:
+                continue
+            entity = (
+                raw_entity.lower().replace("-", "").replace("{", "").replace("}", "")
+            )
+            groups = conn.execute(
+                "SELECT id, name FROM groups WHERE status='active' "
+                "AND LOWER(REPLACE(REPLACE(REPLACE(entity_id, '-', ''), '{', ''), '}', '')) = ?",
+                (entity,),
+            ).fetchall()
+            for group in groups:
+                existing = conn.execute(
+                    "SELECT id, status, role FROM group_members "
+                    "WHERE group_id=? AND LOWER(REPLACE(REPLACE(REPLACE(user_sub, '-', ''), '{', ''), '}', '')) = "
+                    "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))",
+                    (group["id"], user_id),
+                ).fetchone()
+                if existing is not None:
+                    if existing["status"] != "active":
+                        conn.execute(
+                            "UPDATE group_members SET status='active', "
+                            "join_method='entity', joined_at=?, updated_at=? WHERE id=?",
+                            (now, now, existing["id"]),
+                        )
+                    continue
+                conn.execute(
+                    "INSERT INTO group_members "
+                    "(id,group_id,user_sub,role,status,display_name,join_method,joined_at,updated_at) "
+                    "VALUES (?,?,?,'member','active',?,'entity',?,?)",
+                    (uuid.uuid4().hex, group["id"], user_id, display, now, now),
+                )
+
     def _profile_memberships(profile: dict[str, Any]) -> list[dict[str, Any]]:
         """Pertenencias reales del usuario en los grupos de Chorus."""
         user_id = str(profile.get("user_id") or "")
@@ -1997,6 +2043,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/auth/me")
     def me(authorization: str | None = Header(default=None)) -> Any:
         profile = profile_from_authorization(authorization)
+        with _connect(cfg) as conn:
+            _sync_entity_groups(conn, profile, str(profile.get("user_id") or ""))
         profile["memberships"] = _profile_memberships(profile)
         return local_avatar(profile)
 
@@ -2549,6 +2597,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user_id = str(profile["user_id"])
         admin = _is_admin(profile)
         with _connect(cfg) as conn:
+            _sync_entity_groups(conn, profile, user_id)
             group_rows = conn.execute(
                 "SELECT g.*, gm.role, gm.musical_role_id, "
                 "gm.voice_label AS my_voice_label, gm.voice_code AS my_voice_code, "
@@ -4320,9 +4369,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rows = conn.execute(
                 "SELECT g.id, g.name, g.kind, "
                 "EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id "
-                "AND gm.user_sub=? AND gm.status='active') AS joined, "
+                "AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
+                "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
+                "AND gm.status='active') AS joined, "
                 "EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id "
-                "AND gm.user_sub=? AND gm.status='pending') AS pending "
+                "AND LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
+                "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
+                "AND gm.status='pending') AS pending "
                 "FROM groups g WHERE g.status='active' ORDER BY g.name",
                 (user_id, user_id),
             ).fetchall()
@@ -6081,6 +6134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         admin = _is_admin(profile)
         with _connect(cfg) as conn:
             if not admin:
+                _sync_entity_groups(conn, profile, user_id)
                 _ensure_personal_space(conn, user_id, profile)
             if admin:
                 rows = conn.execute(

@@ -595,3 +595,10 @@
 .prep-work-library{margin:10px 0 0}
 @media (max-width:760px){.preparation-work-row{grid-template-columns:minmax(0,1fr) auto}.preparation-work-actions{grid-column:1/-1;justify-content:flex-end}}
 
+
+/* ===== Solicitud de acceso: campos separados en dos columnas ===== */
+.join-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;align-items:end;margin-top:14px}
+.join-form label{display:flex;flex-direction:column;gap:6px;min-width:0}
+.join-form input,.join-form select{width:100%;min-width:0}
+.join-form .button{grid-column:1/-1;justify-self:start;margin-top:2px}
+@media (max-width:720px){.join-form{grid-template-columns:1fr}}
