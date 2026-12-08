@@ -602,3 +602,46 @@
 .join-form input,.join-form select{width:100%;min-width:0}
 .join-form .button{grid-column:1/-1;justify-self:start;margin-top:2px}
 @media (max-width:720px){.join-form{grid-template-columns:1fr}}
+
+/* ===== Contraste claro entre título de campo y entrada de datos en mantenimientos ===== */
+.modal label,
+.ga-panel label,
+.join-form label,
+.mini-form label{
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.03em;
+  text-transform:uppercase;
+  color:#1c2b24;
+  gap:5px;
+}
+.modal input:not([type="checkbox"]):not([type="radio"]),
+.modal select,
+.modal textarea,
+.ga-panel input:not([type="checkbox"]):not([type="radio"]),
+.ga-panel select,
+.ga-panel textarea,
+.join-form input,
+.join-form select{
+  background:#ffffff;
+  color:#111827;
+  border:1.5px solid #bfc9c2;
+  border-radius:8px;
+  font-size:14px;
+  font-weight:400;
+  text-transform:none;
+  letter-spacing:normal;
+  box-shadow:0 1px 2px rgba(17,24,39,.04);
+}
+.modal input:not([type="checkbox"]):not([type="radio"]):focus,
+.modal select:focus,
+.modal textarea:focus,
+.ga-panel input:not([type="checkbox"]):not([type="radio"]):focus,
+.ga-panel select:focus,
+.ga-panel textarea:focus,
+.join-form input:focus,
+.join-form select:focus{
+  outline:none;
+  border-color:#265947;
+  box-shadow:0 0 0 3px rgba(38,89,71,.16);
+}

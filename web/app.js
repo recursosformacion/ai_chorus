@@ -1111,8 +1111,14 @@
       emailEl.textContent = profile.email || "—";
     }
     const isPersonal = Boolean(activeProjectSpace && !activeProjectSpace.group_id);
-    const group = isPersonal ? null : activeGroup();
-    const isCollective = Boolean(group && String(group.kind || "").toLowerCase() !== "personal");
+    const currentGrp = isPersonal ? null : activeGroup();
+    const collectiveFallback = (dashboard.groups || []).find(
+      (g) => String(g.kind || "").toLowerCase() !== "personal",
+    ) || null;
+    const group = (currentGrp && String(currentGrp.kind || "").toLowerCase() !== "personal")
+      ? currentGrp
+      : collectiveFallback;
+    const isCollective = Boolean(group);
     if (voiceEl && sectionEl) {
       if (!isCollective) {
         voiceEl.textContent = isPersonal ? "Espacio personal" : "Sin grupo activo";
@@ -3205,17 +3211,7 @@ async function saveGroupData(event) {
   }
   async function startOidc() {
     showMessage("login-error", "");
-    try {
-      const data = await request("/api/v1/auth/oidc/start", {}, false);
-      if (!data || !data.authorize_url) throw new Error("El acceso con OSAP no está configurado.");
-      const popup = window.open(
-        data.authorize_url, "chorus-oidc",
-        "width=480,height=640,menubar=no,toolbar=no,status=no,resizable=yes,scrollbars=yes",
-      );
-      if (!popup) throw new Error("Permite las ventanas emergentes para entrar con OSAP.");
-    } catch (error) {
-      showMessage("login-error", error.message, "error");
-    }
+    await startOidcRedirect();
   }
   async function startOidcRedirect() {
     try {
@@ -3251,6 +3247,15 @@ async function saveGroupData(event) {
   function maybeAutoOidc() {
     const params = new URLSearchParams(location.search);
     if (params.get("local") === "1") return;
+    const forceSso = params.get("sso") === "1";
+    if (forceSso) {
+      params.delete("sso");
+      const clean = `${location.pathname}${params.toString() ? `?${params.toString()}` : ""}${location.hash}`;
+      try { window.history.replaceState(null, "", clean); } catch (_) {}
+      markOidcAutoAt();
+      void startOidcRedirect();
+      return;
+    }
     if (Date.now() - readOidcAutoAt() < 120000) return;
     markOidcAutoAt();
     void startOidcRedirect();
