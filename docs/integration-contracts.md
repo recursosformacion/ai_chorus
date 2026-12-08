@@ -6,7 +6,7 @@ Este documento distingue contratos observados de decisiones pendientes. Chorus e
 
 Chorus delega la identidad en osap-auth. El runtime utiliza POST /auth/login y POST /auth/refresh con la audiencia predeterminada de Auth. El refresh se mantiene en cookie HttpOnly, Secure y SameSite=Lax. Chorus no valida localmente el JWT: reenvía el Bearer a GET /auth/me, que verifica firma, emisor y audiencia en osap-auth, y usa el user_id de la respuesta para aplicar propiedad y permisos. En las llamadas de catálogo y descarga también reenvía el Bearer a osap-api, que es su audiencia prevista, para mantener las cuotas y la analítica asociadas al usuario. Véase authentication-runtime.md.
 
-El flujo OIDC PKCE que AI_GAMEPC2 utiliza hoy está configurado para su propia SPA y audiencia osap-api. Chorus no reutiliza el token como si fuera una credencial emitida para Chorus; lo presenta únicamente ante el endpoint /auth/me de osap-auth, que es el servicio destinado a validarlo.
+Chorus actúa como relying party OIDC PKCE propio frente a `osap-auth` (`/api/v1/auth/oidc/start` y `/api/v1/auth/oidc/callback`), además de mantener el login por correo/contraseña y los endpoints nativos sin cookies para móvil. En todos los casos, Chorus no valida localmente el JWT: lo presenta ante `GET /auth/me` de `osap-auth`, que es el servicio autorizado para validarlo.
 
 ## 2. Catálogo OSAP: lectura
 
@@ -22,9 +22,7 @@ En esta primera etapa Chorus consume OSAP para buscar, consultar y leer Works, R
 
 Chorus dispone de una instancia de base de datos y almacenamiento propios. Para representar sus obras, recursos y ficheros adopta el modelo lógico Work → Resource → File de V6 de osap-storage. El código y el DDL actuales de AI_osap-storage aún corresponden al modelo anterior y su propuesta OpenAPI V6 no es un contrato desplegado. Por ello, Chorus incorpora una implementación piloto propia, sin copiar el esquema antiguo de Storage.
 
-La migración SQLite de referencia está en migrations/sqlite/001_v6_work_resource_file.sql y sus pruebas en tests/test_v6_schema.py. Utiliza claves foráneas diferidas para exigir que cada Work tenga un Resource y cada Resource un File al confirmar la transacción. SQLite es aquí un banco de pruebas; no se ha elegido como motor definitivo.
-
-El workflow V6 schema tests se ejecutó en GitHub Actions y terminó con 6 pruebas correctas (6 passed). Esto valida la migración y sus invariantes en SQLite, no el contrato V6 completo ni el motor definitivo.
+El motor de base de datos vigente para desarrollo, pruebas y producción es **MySQL/MariaDB 10.4** (`CHORUS_DATABASE_URL` obligatorio; migraciones en `migrations/mysql/`). Las migraciones en `migrations/sqlite/` se conservan únicamente como referencia histórica del piloto V6 inicial. Véase [mysql.md](mysql.md).
 
 El piloto no equivale a congelar el contrato V6 completo. Antes de convertirlo en persistencia de producción quedan por cerrar los créditos, las clasificaciones normalizadas, los vocabularios, la serialización canónica, el motor definitivo y la política del almacenamiento físico. El puntero interno del File no se expone en DTO; SHA-256 no es identidad ni clave única.
 

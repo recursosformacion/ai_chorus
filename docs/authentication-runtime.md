@@ -26,11 +26,14 @@ Chorus no acepta ni interpreta localmente un JWT de osap-api. Lo utiliza como cr
 
 Este diseño evita reutilizar localmente un token cuya audiencia no es Chorus y no requiere modificar osap-auth. La contrapartida es una consulta de identidad a osap-auth por petición protegida; se podrá introducir una introspección firmada o un cliente OIDC propio cuando el contrato de Auth admita una audiencia por RP.
 
-## Login social y OIDC
+## Login social, OIDC PKCE y clientes nativos
 
-La primera entrega del backend Chorus utiliza el endpoint de email/password que existe en osap-auth y que está documentado en el contrato de login de OSAP. No incorpora todavía el login social de Google/GitHub. El flujo OIDC PKCE actual de osap-api está asociado a su callback y a su SPA; no se redirige a Chorus ni se reutiliza su token como si tuviera otra audiencia.
+Chorus actúa como relying party (RP) OIDC PKCE propio frente a `osap-auth` (`GET /api/v1/auth/oidc/start` y `GET /api/v1/auth/oidc/callback`, con `web/auth-callback.html`), ofreciendo acceso con correo/contraseña, Google, GitHub y alta de cuenta mediante la pantalla de `osap-auth`:
 
-Para ofrecer login social directamente en Chorus habrá que registrar Chorus como RP y ampliar el contrato de emisión/introspección de tokens por cliente en osap-auth. No se ha modificado ese repositorio.
+- El flujo OIDC genera `state`, `nonce` y `PKCE S256` (almacenados temporalmente en `oidc_states`), canjea el `code` en el servidor usando `oidc_client_secret`, valida la sesión contra `GET /auth/me` y establece cookies HttpOnly propias de Chorus (`chorus_refresh`, `chorus_access`) más la marca `chorus_oidc=1`.
+- También existen endpoints de autenticación nativa sin cookies para Chorus móvil (`/api/v1/auth/native/login`, `/refresh`, `/logout` y sus alias `/login/native`, `/refresh/native`, `/logout/native`; ver [mobile-backend-contract.md](mobile-backend-contract.md)).
+- Al consultar `GET /api/v1/auth/me` (y al cargar agenda, espacios o directorio), Chorus sincroniza automáticamente las entidades aprobadas que devuelve `osap-auth` (`memberships`) con los grupos activos de Chorus (por `entity_id` o, si el grupo conserva un identificador local heredado, por nombre normalizado único), preservando las membresías originales en `osap_memberships`.
+- Los endpoints `PATCH /api/v1/auth/me`, `PATCH/DELETE /api/v1/auth/me/avatar` y `GET /api/v1/auth/users/{user_id}/avatar` actúan como proxy autenticado hacia `osap-auth`.
 
 ## Identidad de servicio (M2M)
 

@@ -22,7 +22,7 @@ $env:CHORUS_DATABASE_URL = "mysql+pymysql://usuario:password@127.0.0.1:3306/osap
 
 ## Esquema y migraciones
 
-### Migraciones MySQL (17 archivos)
+### Migraciones MySQL (41 archivos)
 
 | Archivo | Descripción |
 |---------|-------------|
@@ -51,8 +51,22 @@ $env:CHORUS_DATABASE_URL = "mysql+pymysql://usuario:password@127.0.0.1:3306/osap
 | `migrations/mysql/031_create_legacy_uploads.sql` | **Nueva**: `legacy_uploads` (13 registros desde amigos_uploads, file_id BIGINT preservado). |
 | `migrations/mysql/032_create_activity_log.sql` | **Nueva**: `activity_log` (57 registros desde amigos_events operacionales). |
 | `migrations/mysql/033_add_group_role_refs_to_members.sql` | **Nueva**: `group_members.group_admin_role_id`, `group_musical_role_id` + FKs. |
+| `migrations/mysql/034_unify_group_member_roles.sql` | Unifica roles de pertenencia a `member`/`manager`. |
+| `migrations/mysql/035_preparation_works.sql` | Tabla `preparation_works` de trabajos de preparación. |
+| `migrations/mysql/036_add_notification_preferences.sql` | Preferencias de notificación por usuario. |
+| `migrations/mysql/037_spaces.sql` | Tabla `spaces` (espacios personales, de grupo y proyectos). |
+| `migrations/mysql/038_preparation_work_items.sql` | Tabla `preparation_work_items` (obras/recursos de un trabajo). |
+| `migrations/mysql/039_preparation_work_files.sql` | Tabla `preparation_work_files` (archivos adjuntos de trabajo). |
+| `migrations/mysql/040_migrate_preparation_works_to_spaces.sql` | Vincula trabajos de preparación existentes a `spaces`. |
+| `migrations/mysql/041_consolidate_spaces.sql` | Consolida espacios y sus restricciones. |
+| `migrations/mysql/042_personal_projects.sql` | Soporte de proyectos personales. |
 | `migrations/mysql/043_prep_file_purpose_midi.sql` | **Nueva (0.16)**: amplía `preparation_work_files.purpose` con `midi` y `reference`, para no guardar los MIDI como `other`. |
 | `migrations/mysql/044_prep_file_purpose_lyrics.sql` | **Nueva (0.16.6)**: añade `lyrics` («Letra») al enum de tipo de archivo. |
+| `migrations/mysql/045_group_member_join_requests.sql` | Solicitudes de incorporación (`join_method`, `requested_at`, estado `pending`). |
+| `migrations/mysql/046_group_member_section_leader.sql` | Marca `is_section_leader` en `group_members`. |
+| `migrations/mysql/047_section_leader_role.sql` | Rol musical de jefe de cuerda en catálogo de roles. |
+| `migrations/mysql/048_prep_file_item.sql` | Asociación opcional `preparation_work_item_id` en `preparation_work_files`. |
+| `migrations/mysql/049_group_member_parts.sql` | Perfiles musicales múltiples por miembro y grupo (`group_member_parts`, CH-020). |
 
 **NOTA:** No existe `009_legacy_baseline.sql` como archivo SQL. El reconocimiento de instalaciones legacy es una operación Python (`_register_legacy_baseline_recognition` en `app/db.py`).
 
@@ -137,7 +151,7 @@ python scripts/diagnostics/inspect_migrations.py --migrations 004 005
 
 ## Tests
 
-- **Unitarios** (`pytest -m unit`): Sin base de datos (~5 tests, <1s)
+- **Unitarios** (`pytest -m unit`): Sin base de datos (~79 tests)
 - **Base de datos** (`pytest -m db`): MariaDB 10.4 real (`osap_chorus_test`) con transacción + rollback
 - **Integración** (`pytest -m integration`): MariaDB 10.4 real (`osap_chorus_test`)
 - **Migraciones** (`pytest -m migrations`): MariaDB 10.4 real, tests de migraciones

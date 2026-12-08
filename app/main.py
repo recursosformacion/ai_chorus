@@ -165,6 +165,13 @@ class GroupUpdateBody(BaseModel):
     formation_type: str | None = Field(default=None, max_length=48)
     member_count: int | None = Field(default=None, ge=0)
     public_email: str | None = Field(default=None, max_length=254)
+    website: str | None = Field(default=None, max_length=1024)
+    description: str | None = Field(default=None, max_length=4000)
+    technical_description: str | None = Field(default=None, max_length=4000)
+    editorial_mode: str | None = Field(default=None, max_length=16)
+    logo_url: str | None = Field(default=None, max_length=1024)
+    image_url: str | None = Field(default=None, max_length=1024)
+    type_code: str | None = Field(default=None, max_length=64)
     language: list[str] | None = Field(default=None)
     repertoire: list[dict[str, Any]] | None = Field(default=None)
     venues: list[dict[str, Any]] | None = Field(default=None)
@@ -275,6 +282,32 @@ class AdminMemberCreateBody(BaseModel):
     musical_role_id: str | None = Field(default=None, max_length=191)
     section_id: str | None = Field(default=None, max_length=191)
     is_section_leader: bool = False
+
+
+class MemberPartCreateBody(BaseModel):
+    """Perfil musical adicional de un miembro dentro de un grupo (CH-020)."""
+    section_id: str | None = Field(default=None, max_length=191)
+    voice_code: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
+    musical_role_id: str | None = Field(default=None, max_length=191)
+    is_section_leader: bool = False
+    is_primary: bool = False
+
+
+class MemberPartUpdateBody(BaseModel):
+    section_id: str | None = Field(default=None, max_length=191)
+    voice_code: str | None = Field(default=None, max_length=64)
+    voice_label: str | None = Field(default=None, max_length=128)
+    musical_role_id: str | None = Field(default=None, max_length=191)
+    is_section_leader: bool | None = None
+    is_primary: bool | None = None
+    active: bool | None = None
+
+
+class GroupSectionBody(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    code: str | None = Field(default=None, max_length=64)
+    sort_order: int = Field(default=0, ge=0)
 
 
 class GroupRoleBody(BaseModel):
@@ -469,6 +502,12 @@ def _roles(profile: dict[str, Any]) -> set[str]:
     return {str(role) for role in roles} if isinstance(roles, list) else set()
 
 
+def _normalize_entity_name(value: Any) -> str:
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    stripped = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped).strip().lower()
+
+
 def _approved_memberships(profile: dict[str, Any]) -> list[dict[str, Any]]:
     memberships = profile.get("memberships")
     if not isinstance(memberships, list):
@@ -501,9 +540,30 @@ def _is_group_manager(conn, group_id: str, user_id: str) -> bool:
     return member is not None and member["role"] == MANAGER_ROLE
 
 
+def _same_sub(a: Any, b: Any) -> bool:
+    left = str(a or "").strip().lower().replace("-", "").replace("{", "").replace("}", "")
+    right = str(b or "").strip().lower().replace("-", "").replace("{", "").replace("}", "")
+    return bool(left and right and left == right)
+
+
+def _is_personal_group_owner(conn, group_id: str, user_id: str) -> bool:
+    """True si el grupo es personal y el usuario es su propietario/creador."""
+    row = conn.execute(
+        "SELECT kind, created_by FROM groups WHERE id = ?",
+        (group_id,),
+    ).fetchone()
+    if row is None:
+        return False
+    return str(row["kind"] or "").lower() == "personal" and _same_sub(row["created_by"], user_id)
+
+
 def _may_manage_group(conn, group_id: str, user_id: str, profile: dict[str, Any]) -> bool:
-    """Gestión ordinaria del grupo: admin de plataforma o gestor del grupo."""
-    return _is_admin(profile) or _is_group_manager(conn, group_id, user_id)
+    """Gestión ordinaria del grupo: admin de plataforma, gestor del grupo o propietario si es personal."""
+    return (
+        _is_admin(profile)
+        or _is_group_manager(conn, group_id, user_id)
+        or _is_personal_group_owner(conn, group_id, user_id)
+    )
 
 
 def _may_grant_manager(conn, group_id: str, user_id: str, profile: dict[str, Any]) -> bool:
@@ -540,6 +600,11 @@ def _validate_group_catalog_refs(conn, group_id: str, *,
             (admin_role_id, group_id),
         ).fetchone()
         if role is None:
+            role = conn.execute(
+                "SELECT scope FROM group_sections WHERE id = ? AND group_id = ? AND active = 1",
+                (admin_role_id, group_id),
+            ).fetchone()
+        if role is None:
             raise HTTPException(status_code=400, detail="Admin role not found in this group")
         if role["scope"] != "admin":
             raise HTTPException(status_code=400, detail="Admin role must have scope 'admin'")
@@ -548,6 +613,11 @@ def _validate_group_catalog_refs(conn, group_id: str, *,
             "SELECT scope FROM group_roles WHERE id = ? AND group_id = ?",
             (musical_role_id, group_id),
         ).fetchone()
+        if role is None:
+            role = conn.execute(
+                "SELECT scope FROM group_sections WHERE id = ? AND group_id = ? AND active = 1",
+                (musical_role_id, group_id),
+            ).fetchone()
         if role is None:
             raise HTTPException(status_code=400, detail="Musical role not found in this group")
         if role["scope"] != "musical":
@@ -583,13 +653,13 @@ def _get_space(conn, space_id: str) -> dict[str, Any] | None:
 def _is_space_owner(conn, space_id: str, user_id: str) -> bool:
     """Check if user is the owner of a space."""
     space = _get_space(conn, space_id)
-    return space is not None and space["owner_sub"] == user_id
+    return space is not None and _same_sub(space["owner_sub"], user_id)
 
 
 def _group_membership(conn, group_id: str, user_id: str) -> dict[str, Any] | None:
     """Devuelve la membresía activa del usuario en un grupo, o None."""
     row = conn.execute(
-        "SELECT role, musical_role_id, section_id, is_section_leader FROM group_members "
+        "SELECT id, role, musical_role_id, section_id, is_section_leader FROM group_members "
         "WHERE group_id = ? "
         "AND LOWER(REPLACE(REPLACE(REPLACE(user_sub, '-', ''), '{', ''), '}', '')) = "
         "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
@@ -599,12 +669,131 @@ def _group_membership(conn, group_id: str, user_id: str) -> dict[str, Any] | Non
     return dict(row) if row is not None else None
 
 
-def _has_preparation_role(conn, group_id: str, musical_role_id: str | None) -> bool:
-    """True para roles musicales con capacidad de preparar obras.
+def _group_member_parts(conn, group_member_id: str) -> list[dict[str, Any]]:
+    """Perfiles musicales activos (voces/instrumentos) de una membresía (CH-020)."""
+    try:
+        rows = conn.execute(
+            "SELECT p.id, p.group_member_id, p.section_id, gs.name AS section_name, "
+            "p.voice_code, p.voice_label, p.musical_role_id, gr.name AS musical_role_name, "
+            "p.is_section_leader, p.is_primary, p.active, p.created_at, p.updated_at "
+            "FROM group_member_parts p "
+            "LEFT JOIN group_sections gs ON gs.id = p.section_id "
+            "LEFT JOIN group_roles gr ON gr.id = p.musical_role_id "
+            "WHERE p.group_member_id = ? AND p.active = 1 "
+            "ORDER BY p.is_primary DESC, p.created_at ASC",
+            (group_member_id,),
+        ).fetchall()
+    except Exception:
+        return []
+    return [
+        {
+            "id": r["id"],
+            "group_member_id": r["group_member_id"],
+            "section_id": r["section_id"],
+            "section_name": r["section_name"],
+            "voice_code": r["voice_code"],
+            "voice_label": r["voice_label"],
+            "musical_role_id": r["musical_role_id"],
+            "musical_role_name": r["musical_role_name"],
+            "is_section_leader": bool(r["is_section_leader"]),
+            "is_primary": bool(r["is_primary"]),
+            "active": bool(r["active"]),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
 
-    Incluye dirección musical (Director/a, Subdirector/a) y jefatura de sección,
-    que son roles del catálogo musical ya existente. No concede permisos de
-    gestión del grupo ni de miembros.
+
+def _group_member_parts_map(conn, member_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Carga en lote los perfiles musicales activos de varias membresías."""
+    clean_ids = [mid for mid in dict.fromkeys(member_ids) if mid]
+    if not clean_ids:
+        return {}
+    placeholders = ",".join("?" for _ in clean_ids)
+    try:
+        rows = conn.execute(
+            f"SELECT p.id, p.group_member_id, p.section_id, gs.name AS section_name, "
+            f"p.voice_code, p.voice_label, p.musical_role_id, gr.name AS musical_role_name, "
+            f"p.is_section_leader, p.is_primary, p.active, p.created_at, p.updated_at "
+            f"FROM group_member_parts p "
+            f"LEFT JOIN group_sections gs ON gs.id = p.section_id "
+            f"LEFT JOIN group_roles gr ON gr.id = p.musical_role_id "
+            f"WHERE p.group_member_id IN ({placeholders}) AND p.active = 1 "
+            f"ORDER BY p.is_primary DESC, p.created_at ASC",
+            tuple(clean_ids),
+        ).fetchall()
+    except Exception:
+        return {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        result.setdefault(r["group_member_id"], []).append(
+            {
+                "id": r["id"],
+                "group_member_id": r["group_member_id"],
+                "section_id": r["section_id"],
+                "section_name": r["section_name"],
+                "voice_code": r["voice_code"],
+                "voice_label": r["voice_label"],
+                "musical_role_id": r["musical_role_id"],
+                "musical_role_name": r["musical_role_name"],
+                "is_section_leader": bool(r["is_section_leader"]),
+                "is_primary": bool(r["is_primary"]),
+                "active": bool(r["active"]),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+        )
+    return result
+
+
+def _member_section_ids(conn, member: dict[str, Any]) -> set[str]:
+    """Conjunto de secciones activas del miembro (campo heredado + group_member_parts)."""
+    sections: set[str] = set()
+    if member.get("section_id"):
+        sections.add(str(member["section_id"]))
+    member_id = member.get("id")
+    if member_id:
+        for part in _group_member_parts(conn, str(member_id)):
+            if part.get("section_id"):
+                sections.add(str(part["section_id"]))
+    return sections
+
+
+def _sync_primary_part_to_member(conn, group_member_id: str) -> None:
+    """Proyecta el perfil musical primario en las columnas heredadas de group_members."""
+    parts = _group_member_parts(conn, group_member_id)
+    now = utcnow()
+    if not parts:
+        conn.execute(
+            "UPDATE group_members SET section_id=NULL, voice_code=NULL, voice_label=NULL, "
+            "musical_role_id=NULL, is_section_leader=0, updated_at=? WHERE id=?",
+            (now, group_member_id),
+        )
+        return
+    primary = next((p for p in parts if p["is_primary"]), parts[0])
+    any_leader = 1 if any(p["is_section_leader"] for p in parts) else 0
+    conn.execute(
+        "UPDATE group_members SET section_id=?, voice_code=?, voice_label=?, "
+        "musical_role_id=?, is_section_leader=?, updated_at=? WHERE id=?",
+        (
+            primary["section_id"],
+            primary["voice_code"],
+            primary["voice_label"],
+            primary["musical_role_id"],
+            any_leader,
+            now,
+            group_member_id,
+        ),
+    )
+
+
+def _has_preparation_role(conn, group_id: str, musical_role_id: str | None) -> bool:
+    """True para roles musicales con capacidad de preparar obras y cargar partituras.
+
+    Incluye dirección musical (Director/a, Subdirector/a, Dirección) y jefatura
+    de cuerda o sección (Jefe/a de cuerda, Jefe/a de sección, section_leader).
+    No concede permisos de gestión administrativa del grupo ni de miembros.
     """
     if not musical_role_id:
         return False
@@ -612,13 +801,46 @@ def _has_preparation_role(conn, group_id: str, musical_role_id: str | None) -> b
         "SELECT scope, code, name FROM group_roles WHERE id = ? AND group_id = ?",
         (musical_role_id, group_id),
     ).fetchone()
+    if role is None:
+        role = conn.execute(
+            "SELECT scope, code, name FROM group_sections WHERE id = ? AND group_id = ? AND active = 1",
+            (musical_role_id, group_id),
+        ).fetchone()
     if role is None or role["scope"] != "musical":
         return False
-    text = f"{role['code'] or ''} {role['name'] or ''}".casefold()
+    text = _normalize_entity_name(f"{role['code'] or ''} {role['name'] or ''}").replace("_", " ").replace("-", " ")
     if "director" in text or "direccion" in text:
         return True
-    if "jefe" in text and ("seccion" in text or "sección" in text or "section" in text):
+    if "section leader" in text:
         return True
+    has_leader = any(token in text for token in ("jefe", "jefa", "responsable", "lider"))
+    has_unit = any(token in text for token in ("cuerda", "seccion", "section", "voz"))
+    if has_leader and has_unit:
+        return True
+    return False
+
+
+def _can_upload_group_scores(conn, group_id: str, user_id: str, profile: dict[str, Any]) -> bool:
+    """True si el usuario puede cargar partituras en el grupo.
+
+    Permitido para: admin global, propietario de grupo personal, gestor (manager),
+    director musical o jefe de cuerda/sección (en group_members o group_member_parts).
+    """
+    if _may_manage_group(conn, group_id, user_id, profile):
+        return True
+    member = _group_membership(conn, group_id, user_id)
+    if member is None:
+        return False
+    if bool(member.get("is_section_leader")) or _has_preparation_role(
+        conn, group_id, member["musical_role_id"]
+    ):
+        return True
+    if member.get("id"):
+        for part in _group_member_parts(conn, str(member["id"])):
+            if part["is_section_leader"] or _has_preparation_role(
+                conn, group_id, part["musical_role_id"]
+            ):
+                return True
     return False
 
 
@@ -643,11 +865,10 @@ def _can_manage_space(conn, space_id: str, user_id: str, profile: dict[str, Any]
     if space["space_type"] == "personal" or (
         space["space_type"] == "project" and not space["group_id"]
     ):
-        return space["owner_sub"] == user_id
+        return _same_sub(space["owner_sub"], user_id)
     if not space["group_id"]:
         return False
-    member = _group_membership(conn, space["group_id"], user_id)
-    return member is not None and member["role"] == "manager"
+    return _may_manage_group(conn, space["group_id"], user_id, profile)
 
 
 def _can_manage_space_preparation(conn, space_id: str, user_id: str, profile: dict[str, Any]) -> bool:
@@ -665,12 +886,7 @@ def _can_manage_space_preparation(conn, space_id: str, user_id: str, profile: di
     space = _get_space(conn, space_id)
     if space is None or not space["group_id"]:
         return False
-    member = _group_membership(conn, space["group_id"], user_id)
-    if member is None:
-        return False
-    return bool(member.get("is_section_leader")) or _has_preparation_role(
-        conn, space["group_id"], member["musical_role_id"]
-    )
+    return _can_upload_group_scores(conn, space["group_id"], user_id, profile)
 
 
 def _can_edit_space_preparation(conn, space_id: str, user_id: str, profile: dict[str, Any]) -> bool:
@@ -697,7 +913,7 @@ def _can_view_space(conn, space_id: str, user_id: str, profile: dict[str, Any]) 
     if space["space_type"] == "personal" or (
         space["space_type"] == "project" and not space["group_id"]
     ):
-        return space["owner_sub"] == user_id
+        return _same_sub(space["owner_sub"], user_id)
     if not space["group_id"]:
         return False
     return _group_membership(conn, space["group_id"], user_id) is not None
@@ -709,7 +925,8 @@ def _resource_section_allowed(conn, group_id: str | None, section_id: str | None
 
     - Sin sección restringida: sin restricción adicional.
     - Manager del grupo: acceso a todas las secciones.
-    - Miembro: sólo si su ``group_members.section_id`` coincide.
+    - Miembro: si coincide con ``group_members.section_id`` o con cualquiera de
+      sus perfiles musicales activos en ``group_member_parts`` (CH-020).
     """
     if not section_id:
         return True
@@ -720,14 +937,7 @@ def _resource_section_allowed(conn, group_id: str | None, section_id: str | None
         return False
     if member["role"] == "manager":
         return True
-    row = conn.execute(
-        "SELECT section_id FROM group_members "
-        "WHERE group_id = ? AND user_sub = ? AND status = 'active'",
-        (group_id, user_id),
-    ).fetchone()
-    if row is None:
-        return False
-    return row["section_id"] == section_id
+    return section_id in _member_section_ids(conn, member)
 
 
 def _can_use_work_in_space(conn, space: dict[str, Any], user_id: str, profile: dict[str, Any],
@@ -956,6 +1166,16 @@ def _group_dto(
         "id": row["id"],
         "entity_id": row["entity_id"],
         "name": row["name"],
+        "kind": _row_optional(row, "kind"),
+        "status": _row_optional(row, "status") or "active",
+        "description": _row_optional(row, "description"),
+        "technical_description": _row_optional(row, "technical_description"),
+        "editorial_mode": _row_optional(row, "editorial_mode"),
+        "type_code": _row_optional(row, "type_code"),
+        "email": _row_optional(row, "email"),
+        "website": _row_optional(row, "website"),
+        "logo_url": _row_optional(row, "logo_url"),
+        "image_url": _row_optional(row, "image_url"),
         "timezone": row["timezone"],
         "join_code": row["join_code"],
         "role": role,
@@ -971,7 +1191,7 @@ def _group_dto(
         "venue": row["venue"],
         "formation_type": row["formation_type"],
         "member_count": row["member_count"],
-        "public_email": row["public_email"],
+        "public_email": row["public_email"] or _row_optional(row, "email"),
         "language": _parse_json(row["language"]),
         "repertoire": _parse_json(row["repertoire"]),
         "venues": _parse_json(row["venues"]),
@@ -1952,16 +2172,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             payload={"refresh_token": refresh_token},
         )
         if status_code != 200 or not isinstance(doc, dict) or not doc.get("access_token") or not doc.get("refresh_token"):
+            response.delete_cookie("chorus_access", path="/api/v1")
             response.delete_cookie("chorus_refresh", path="/api/v1/auth")
             raise HTTPException(status_code=401, detail="Session expired; sign in again")
         # osap-auth rota el refresh token: conservar el anterior provoca que
         # la siguiente recarga falle al reutilizar un token ya consumido.
+        response.set_cookie(
+            "chorus_access", str(doc["access_token"]), httponly=True,
+            secure=cfg.secure_cookies, samesite="lax", path="/api/v1", max_age=15 * 60,
+        )
         response.set_cookie(
             "chorus_refresh", str(doc["refresh_token"]), httponly=True, secure=cfg.secure_cookies,
             samesite="lax", path="/api/v1/auth", max_age=30 * 24 * 60 * 60,
         )
         profile_status, profile = auth_call("GET", "/auth/me", token=str(doc["access_token"]))
         if profile_status != 200 or not isinstance(profile, dict):
+            response.delete_cookie("chorus_access", path="/api/v1")
             response.delete_cookie("chorus_refresh", path="/api/v1/auth")
             raise HTTPException(status_code=401, detail="Session could not be validated")
         result = {k: doc[k] for k in ("access_token", "user_id", "roles", "email_verified") if k in doc}
@@ -1975,11 +2201,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return profile
 
     def _sync_entity_groups(conn, profile: dict[str, Any], user_id: str) -> None:
-        """Vincula al usuario con grupos cuyo entity_id coincide con una entidad
-        aprobada de osap-auth.
+        """Vincula al usuario con grupos cuyo id o entity_id coincide exactamente
+        con una entidad aprobada de osap-auth (identidad única por UUID).
 
         La pertenencia a un coro en OSAP no obliga a volver a solicitar acceso
-        en Chorus. Es idempotente y sólo añade el rol de miembro si falta.
+        en Chorus. Es idempotente y respeta el rol existente si ya es miembro.
         """
         memberships = _approved_memberships(profile)
         if not memberships:
@@ -1994,10 +2220,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raw_entity.lower().replace("-", "").replace("{", "").replace("}", "")
             )
             groups = conn.execute(
-                "SELECT id, name FROM groups WHERE status='active' "
-                "AND LOWER(REPLACE(REPLACE(REPLACE(entity_id, '-', ''), '{', ''), '}', '')) = ?",
-                (entity,),
+                "SELECT id, name, entity_id FROM groups WHERE status='active' "
+                "AND ("
+                "  LOWER(REPLACE(REPLACE(REPLACE(id, '-', ''), '{', ''), '}', '')) = ? "
+                "  OR LOWER(REPLACE(REPLACE(REPLACE(entity_id, '-', ''), '{', ''), '}', '')) = ?"
+                ")",
+                (entity, entity),
             ).fetchall()
+            desired_role = (
+                MANAGER_ROLE
+                if (
+                    membership.get("is_manager") is True
+                    or membership.get("is_representative") is True
+                )
+                else ORDINARY_MEMBER_ROLE
+            )
             for group in groups:
                 existing = conn.execute(
                     "SELECT id, status, role FROM group_members "
@@ -2016,8 +2253,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 conn.execute(
                     "INSERT INTO group_members "
                     "(id,group_id,user_sub,role,status,display_name,join_method,joined_at,updated_at) "
-                    "VALUES (?,?,?,'member','active',?,'entity',?,?)",
-                    (uuid.uuid4().hex, group["id"], user_id, display, now, now),
+                    "VALUES (?,?,?,?,'active',?,'entity',?,?)",
+                    (uuid.uuid4().hex, group["id"], user_id, desired_role, display, now, now),
                 )
 
     def _profile_memberships(profile: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2043,8 +2280,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/auth/me")
     def me(authorization: str | None = Header(default=None)) -> Any:
         profile = profile_from_authorization(authorization)
+        osap_memberships = list(profile.get("memberships") or [])
         with _connect(cfg) as conn:
             _sync_entity_groups(conn, profile, str(profile.get("user_id") or ""))
+        profile["osap_memberships"] = osap_memberships
         profile["memberships"] = _profile_memberships(profile)
         return local_avatar(profile)
 
@@ -2278,6 +2517,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                authorization: str | None = Header(default=None)) -> Response:
         token = authorization[7:].strip() if authorization else ""
         auth_call("POST", "/auth/logout", token=token)
+        response.delete_cookie("chorus_access", path="/api/v1")
         response.delete_cookie("chorus_refresh", path="/api/v1/auth")
         response.delete_cookie("chorus_oidc", path="/")
         response.status_code = 204
@@ -2599,7 +2839,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with _connect(cfg) as conn:
             _sync_entity_groups(conn, profile, user_id)
             group_rows = conn.execute(
-                "SELECT g.*, gm.role, gm.musical_role_id, "
+                "SELECT g.*, gm.id AS gm_id, gm.role, gm.musical_role_id, "
                 "gm.voice_label AS my_voice_label, gm.voice_code AS my_voice_code, "
                 "gm.section_id AS my_section_id, gs.name AS my_section_name, "
                 "gm.is_section_leader AS my_is_section_leader, "
@@ -2609,9 +2849,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "LEFT JOIN group_sections gs ON gs.id = gm.section_id "
                 "WHERE LOWER(REPLACE(REPLACE(REPLACE(gm.user_sub, '-', ''), '{', ''), '}', '')) = "
                 "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', '')) "
-                "AND gm.status = 'active' ORDER BY g.name",
+                "AND gm.status = 'active' AND g.status = 'active' ORDER BY g.name",
                 (user_id,),
             ).fetchall()
+            my_parts_map = _group_member_parts_map(conn, [row["gm_id"] for row in group_rows])
             pending_rows = conn.execute(
                 "SELECT g.id AS group_id, g.name AS group_name, gm.requested_at, "
                 "gm.join_method, gm.voice_label, gm.section_id, gs.name AS section_name "
@@ -2625,12 +2866,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             group_ids = [row["id"] for row in group_rows]
             roles = {row["id"]: row["role"] for row in group_rows}
             preparation_permissions = {
-                row["id"]: (
-                    admin
-                    or row["role"] == "manager"
-                    or bool(row["my_is_section_leader"])
-                    or _has_preparation_role(conn, row["id"], row["musical_role_id"])
-                )
+                row["id"]: _can_upload_group_scores(conn, row["id"], user_id, profile)
                 for row in group_rows
             }
 
@@ -2676,12 +2912,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ).fetchall()
         return {
             "groups": [
-                _group_dto(
-                    row,
-                    row["role"],
-                    admin or row["role"] == "manager",
-                    preparation_permissions[row["id"]],
-                )
+                {
+                    **_group_dto(
+                        row,
+                        row["role"],
+                        admin
+                        or row["role"] == "manager"
+                        or (str(row["kind"] or "").lower() == "personal" and _same_sub(row["created_by"], user_id)),
+                        preparation_permissions[row["id"]],
+                    ),
+                    "my_parts": my_parts_map.get(row["gm_id"], []),
+                }
                 for row in group_rows
             ],
             "entities": [],
@@ -3028,12 +3269,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             group = conn.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
             if group is None:
                 raise HTTPException(status_code=404, detail="Group not found")
-            member = conn.execute(
-                "SELECT role FROM group_members WHERE group_id = ? AND user_sub = ? "
-                "AND status = 'active'",
-                (group_id, user_id),
-            ).fetchone()
-            if not admin and (member is None or member["role"] != "manager"):
+            if not _may_manage_group(conn, group_id, user_id, profile):
                 raise HTTPException(status_code=403, detail="Only group managers can edit")
             name = (body.name or group["name"]).strip()
             timezone = (body.timezone or group["timezone"]).strip()
@@ -3050,13 +3286,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "name = ?, timezone = ?, updated_at = ?, "
                 "foundation_date = ?, dissolution_date = ?, locality = ?, region = ?, "
                 "country_code = ?, venue = ?, formation_type = ?, member_count = ?, "
-                "public_email = ?, language = ?, repertoire = ?, venues = ? "
+                "public_email = ?, website = COALESCE(?, website), "
+                "description = COALESCE(?, description), "
+                "technical_description = COALESCE(?, technical_description), "
+                "editorial_mode = COALESCE(?, editorial_mode), "
+                "logo_url = COALESCE(?, logo_url), "
+                "image_url = COALESCE(?, image_url), "
+                "type_code = COALESCE(?, type_code), "
+                "language = ?, repertoire = ?, venues = ? "
                 "WHERE id = ?",
                 (
                     name, timezone, utcnow(),
                     body.foundation_date, body.dissolution_date, body.locality, body.region,
                     body.country_code, body.venue, body.formation_type, body.member_count,
-                    body.public_email, language_json, repertoire_json, venues_json,
+                    body.public_email, body.website, body.description,
+                    body.technical_description, body.editorial_mode,
+                    body.logo_url, body.image_url, body.type_code,
+                    language_json, repertoire_json, venues_json,
                     group_id,
                 ),
             )
@@ -3214,12 +3460,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not admin and member is None:
                 raise HTTPException(status_code=403, detail="Not a member of this group")
             rows = conn.execute(
-                "SELECT user_sub, role, display_name, voice_label, voice_code, section, "
+                "SELECT id, user_sub, role, display_name, voice_label, voice_code, section, "
                 "admin_role_id, musical_role_id, section_id, is_section_leader "
                 "FROM group_members WHERE group_id = ? AND status = 'active' "
                 "ORDER BY role DESC, display_name, user_sub",
                 (group_id,),
             ).fetchall()
+            parts_map = _group_member_parts_map(conn, [row["id"] for row in rows])
             # Resolve role details
             role_ids = set()
             for row in rows:
@@ -3260,9 +3507,266 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "musical_role": role_map.get(row["musical_role_id"]) if row["musical_role_id"] else None,
                 "section_id": row["section_id"],
                 "is_section_leader": bool(row["is_section_leader"]),
+                "parts": parts_map.get(row["id"], []),
             }
             for row in rows
         ]
+
+    def _find_active_member_row(conn, group_id: str, target_user_sub: str):
+        return conn.execute(
+            "SELECT * FROM group_members WHERE group_id = ? AND status = 'active' "
+            "AND LOWER(REPLACE(REPLACE(REPLACE(user_sub, '-', ''), '{', ''), '}', '')) = "
+            "LOWER(REPLACE(REPLACE(REPLACE(?, '-', ''), '{', ''), '}', ''))",
+            (group_id, target_user_sub),
+        ).fetchone()
+
+    @app.get("/api/v1/groups/{group_id}/members/@me/parts")
+    def list_my_member_parts(
+        group_id: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> list[dict[str, Any]]:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            member = _find_active_member_row(conn, group_id, user_id)
+            if member is None:
+                raise HTTPException(status_code=403, detail="Not an active member of this group")
+            return _group_member_parts(conn, member["id"])
+
+    @app.post("/api/v1/groups/{group_id}/members/@me/parts", status_code=201)
+    def add_my_member_part(
+        group_id: str,
+        body: MemberPartCreateBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        user_id = str(profile["user_id"])
+        now = utcnow()
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            member = _find_active_member_row(conn, group_id, user_id)
+            if member is None:
+                raise HTTPException(status_code=403, detail="Not an active member of this group")
+            _validate_group_catalog_refs(
+                conn, group_id,
+                musical_role_id=body.musical_role_id,
+                section_id=body.section_id,
+            )
+            is_leader = 1 if body.is_section_leader else 0
+            existing_parts = _group_member_parts(conn, member["id"])
+            is_primary = 1 if (body.is_primary or not existing_parts) else 0
+            if is_primary:
+                conn.execute(
+                    "UPDATE group_member_parts SET is_primary = 0 WHERE group_member_id = ?",
+                    (member["id"],),
+                )
+            part_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO group_member_parts "
+                "(id, group_member_id, section_id, voice_code, voice_label, musical_role_id, "
+                "is_section_leader, is_primary, active, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,1,?,?)",
+                (
+                    part_id,
+                    member["id"],
+                    body.section_id,
+                    body.voice_code.strip() if body.voice_code else None,
+                    body.voice_label.strip() if body.voice_label else None,
+                    body.musical_role_id,
+                    is_leader,
+                    is_primary,
+                    now,
+                    now,
+                ),
+            )
+            _sync_primary_part_to_member(conn, member["id"])
+            parts = _group_member_parts(conn, member["id"])
+        return next(part for part in parts if part["id"] == part_id)
+
+    @app.delete("/api/v1/groups/{group_id}/members/@me/parts/{part_id}", status_code=204)
+    def delete_my_member_part(
+        group_id: str,
+        part_id: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> Response:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            member = _find_active_member_row(conn, group_id, user_id)
+            if member is None:
+                raise HTTPException(status_code=403, detail="Not an active member of this group")
+            cur = conn.execute(
+                "DELETE FROM group_member_parts WHERE id = ? AND group_member_id = ?",
+                (part_id, member["id"]),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Member part not found")
+            _sync_primary_part_to_member(conn, member["id"])
+        return Response(status_code=204)
+
+    @app.get("/api/v1/groups/{group_id}/members/{user_sub}/parts")
+    def list_member_parts(
+        group_id: str,
+        user_sub: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> list[dict[str, Any]]:
+        actor_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            same_user = (
+                actor_id.lower().replace("-", "") == user_sub.lower().replace("-", "")
+            )
+            if not same_user and not _may_manage_group(conn, group_id, actor_id, profile):
+                raise HTTPException(status_code=403, detail="Forbidden")
+            member = _find_active_member_row(conn, group_id, user_sub)
+            if member is None:
+                raise HTTPException(status_code=404, detail="Member not found")
+            return _group_member_parts(conn, member["id"])
+
+    @app.post("/api/v1/groups/{group_id}/members/{user_sub}/parts", status_code=201)
+    def add_member_part(
+        group_id: str,
+        user_sub: str,
+        body: MemberPartCreateBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        actor_id = str(profile["user_id"])
+        now = utcnow()
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, actor_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            member = _find_active_member_row(conn, group_id, user_sub)
+            if member is None:
+                raise HTTPException(status_code=404, detail="Member not found")
+            _validate_group_catalog_refs(
+                conn, group_id,
+                musical_role_id=body.musical_role_id,
+                section_id=body.section_id,
+            )
+            existing_parts = _group_member_parts(conn, member["id"])
+            is_primary = 1 if (body.is_primary or not existing_parts) else 0
+            if is_primary:
+                conn.execute(
+                    "UPDATE group_member_parts SET is_primary = 0 WHERE group_member_id = ?",
+                    (member["id"],),
+                )
+            part_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO group_member_parts "
+                "(id, group_member_id, section_id, voice_code, voice_label, musical_role_id, "
+                "is_section_leader, is_primary, active, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,1,?,?)",
+                (
+                    part_id,
+                    member["id"],
+                    body.section_id,
+                    body.voice_code.strip() if body.voice_code else None,
+                    body.voice_label.strip() if body.voice_label else None,
+                    body.musical_role_id,
+                    1 if body.is_section_leader else 0,
+                    is_primary,
+                    now,
+                    now,
+                ),
+            )
+            _sync_primary_part_to_member(conn, member["id"])
+            parts = _group_member_parts(conn, member["id"])
+        return next(part for part in parts if part["id"] == part_id)
+
+    @app.patch("/api/v1/groups/{group_id}/members/{user_sub}/parts/{part_id}")
+    def update_member_part(
+        group_id: str,
+        user_sub: str,
+        part_id: str,
+        body: MemberPartUpdateBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        actor_id = str(profile["user_id"])
+        now = utcnow()
+        fields = body.model_fields_set
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, actor_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            member = _find_active_member_row(conn, group_id, user_sub)
+            if member is None:
+                raise HTTPException(status_code=404, detail="Member not found")
+            existing = conn.execute(
+                "SELECT * FROM group_member_parts WHERE id = ? AND group_member_id = ?",
+                (part_id, member["id"]),
+            ).fetchone()
+            if existing is None:
+                raise HTTPException(status_code=404, detail="Member part not found")
+            _validate_group_catalog_refs(
+                conn, group_id,
+                musical_role_id=body.musical_role_id if "musical_role_id" in fields else None,
+                section_id=body.section_id if "section_id" in fields else None,
+            )
+            if "is_primary" in fields and body.is_primary:
+                conn.execute(
+                    "UPDATE group_member_parts SET is_primary = 0 WHERE group_member_id = ?",
+                    (member["id"],),
+                )
+            section_id = body.section_id if "section_id" in fields else existing["section_id"]
+            voice_code = (
+                (body.voice_code.strip() if body.voice_code else None)
+                if "voice_code" in fields else existing["voice_code"]
+            )
+            voice_label = (
+                (body.voice_label.strip() if body.voice_label else None)
+                if "voice_label" in fields else existing["voice_label"]
+            )
+            musical_role_id = (
+                body.musical_role_id if "musical_role_id" in fields else existing["musical_role_id"]
+            )
+            is_leader = (
+                (1 if body.is_section_leader else 0)
+                if "is_section_leader" in fields and body.is_section_leader is not None
+                else existing["is_section_leader"]
+            )
+            is_primary = (
+                (1 if body.is_primary else 0)
+                if "is_primary" in fields and body.is_primary is not None
+                else existing["is_primary"]
+            )
+            active = (
+                (1 if body.active else 0)
+                if "active" in fields and body.active is not None
+                else existing["active"]
+            )
+            conn.execute(
+                "UPDATE group_member_parts SET section_id=?, voice_code=?, voice_label=?, "
+                "musical_role_id=?, is_section_leader=?, is_primary=?, active=?, updated_at=? "
+                "WHERE id=?",
+                (section_id, voice_code, voice_label, musical_role_id, is_leader, is_primary, active, now, part_id),
+            )
+            _sync_primary_part_to_member(conn, member["id"])
+            parts = _group_member_parts(conn, member["id"])
+        for part in parts:
+            if part["id"] == part_id:
+                return part
+        return {"id": part_id, "active": bool(active)}
+
+    @app.delete("/api/v1/groups/{group_id}/members/{user_sub}/parts/{part_id}", status_code=204)
+    def delete_member_part(
+        group_id: str,
+        user_sub: str,
+        part_id: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> Response:
+        actor_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, actor_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            member = _find_active_member_row(conn, group_id, user_sub)
+            if member is None:
+                raise HTTPException(status_code=404, detail="Member not found")
+            cur = conn.execute(
+                "DELETE FROM group_member_parts WHERE id = ? AND group_member_id = ?",
+                (part_id, member["id"]),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Member part not found")
+            _sync_primary_part_to_member(conn, member["id"])
+        return Response(status_code=204)
 
     @app.get("/api/v1/groups/{group_id}/join-requests")
     def list_group_join_requests(
@@ -3498,6 +4002,92 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return dict(new_member)
 
     # ===== group_roles CRUD =====
+    @app.get("/api/v1/catalog/section-templates")
+    def list_section_templates(
+        type_code: str | None = None,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> list[dict[str, Any]]:
+        """Plantillas de secciones/voces disponibles para ayudar al gestor del grupo."""
+        with _connect(cfg) as conn:
+            try:
+                if type_code:
+                    rows = conn.execute(
+                        "SELECT id, type_code, code, name, sort_order FROM section_templates "
+                        "WHERE type_code = ? ORDER BY sort_order, name",
+                        (type_code,),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, type_code, code, name, sort_order FROM section_templates "
+                        "ORDER BY sort_order, name LIMIT 300"
+                    ).fetchall()
+            except Exception:
+                return []
+        return [dict(r) for r in rows]
+
+    @app.get("/api/v1/groups/{group_id}/sections")
+    def list_group_sections(
+        group_id: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> list[dict[str, Any]]:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            if not _is_admin(profile) and _group_membership(conn, group_id, user_id) is None:
+                raise HTTPException(status_code=403, detail="Not a member of this group")
+            rows = conn.execute(
+                "SELECT id, code, name, scope, parent_id, sort_order, active "
+                "FROM group_sections WHERE group_id = ? AND scope = 'section' AND active = 1 "
+                "ORDER BY sort_order, name",
+                (group_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    @app.post("/api/v1/groups/{group_id}/sections", status_code=201)
+    def create_group_section(
+        group_id: str,
+        body: GroupSectionBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        """El gestor del grupo define una nueva sección/voz/cuerda para la agrupación."""
+        user_id = str(profile["user_id"])
+        now = utcnow()
+        name = body.name.strip()
+        code = (body.code or _normalize_entity_name(name).replace(" ", "_"))[:64] or "section"
+        section_id = uuid.uuid4().hex
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            conn.execute(
+                "INSERT INTO group_sections "
+                "(id, group_id, code, name, scope, parent_id, sort_order, active, created_at, updated_at) "
+                "VALUES (?,?,?,?,'section',NULL,?,1,?,?)",
+                (section_id, group_id, code, name, body.sort_order, now, now),
+            )
+            row = conn.execute(
+                "SELECT id, code, name, scope, parent_id, sort_order, active FROM group_sections WHERE id = ?",
+                (section_id,),
+            ).fetchone()
+        return dict(row)
+
+    @app.delete("/api/v1/groups/{group_id}/sections/{section_id}", status_code=204)
+    def delete_group_section(
+        group_id: str,
+        section_id: str,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> Response:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            if not _may_manage_group(conn, group_id, user_id, profile):
+                raise HTTPException(status_code=403, detail="Group manager role required")
+            cur = conn.execute(
+                "UPDATE group_sections SET active = 0, updated_at = ? "
+                "WHERE id = ? AND group_id = ? AND scope = 'section'",
+                (utcnow(), section_id, group_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Section not found")
+        return Response(status_code=204)
+
     @app.get("/api/v1/groups/{group_id}/roles")
     def list_group_roles(
         group_id: str,
@@ -4366,6 +4956,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> list[dict[str, Any]]:
         user_id = str(profile["user_id"])
         with _connect(cfg) as conn:
+            _sync_entity_groups(conn, profile, user_id)
             rows = conn.execute(
                 "SELECT g.id, g.name, g.kind, "
                 "EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=g.id "
@@ -5885,8 +6476,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def material_import(
         metadata: str = Form(...),
         files: list[UploadFile] = File(...),
-        user: Principal = Depends(current_user),
+        profile: dict[str, Any] = Depends(current_profile),
     ) -> dict[str, Any]:
+        user = principal_from_profile(profile)
         try:
             meta = json.loads(metadata)
         except json.JSONDecodeError as exc:
@@ -5900,12 +6492,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = utcnow()
         if group_id:
             with _connect(cfg) as check:
-                membership = check.execute(
-                    "SELECT role FROM group_members WHERE group_id=? AND user_sub=? "
-                    "AND status='active'", (group_id, user.sub)
-                ).fetchone()
-            if membership is None or membership["role"] != "manager":
-                raise HTTPException(status_code=403, detail="Solo el gestor del grupo puede publicar material")
+                allowed = _can_upload_group_scores(check, group_id, user.sub, profile)
+            if not allowed:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Solo el propietario, gestor, director o jefe de cuerda puede publicar material",
+                )
         prepared: list[dict[str, Any]] = []
         duplicates: list[str] = []
         for upload in files:

@@ -231,6 +231,7 @@
     if ($("dash-name")) $("dash-name").textContent = displayName;
     if ($("dash-avatar")) paintAvatar($("dash-avatar"), initials, profileAvatarUrl);
     if ($("profile-avatar-preview")) paintAvatar($("profile-avatar-preview"), initials, profileAvatarUrl);
+    if (typeof renderProfileCard === "function") renderProfileCard();
     refreshLibrary().catch(()=>{});
     loadAgenda().catch(()=>{});
     loadSpaces().catch((error) => showMessage("project-message", error.message, "error"));
@@ -270,11 +271,42 @@
   }
 
   function parseMyParts(group) {
-    const raw = group?.my_voice_label || "";
-    return raw
-      .split(/[,;/|]+/)
-      .map((part) => part.trim())
-      .filter(Boolean);
+    if (!group || String(group.kind || "").toLowerCase() === "personal") return [];
+    const items = [];
+    const seen = new Set();
+    const pushPart = (value) => {
+      const clean = String(value || "").trim();
+      if (!clean) return;
+      const key = normalizePart(clean);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        items.push(clean);
+      }
+    };
+    if (Array.isArray(group.my_parts) && group.my_parts.length) {
+      group.my_parts.forEach((part) => {
+        pushPart(part.voice_label || part.voice_code || part.section_name);
+        if (part.section_name && part.section_name !== part.voice_label) {
+          pushPart(part.section_name);
+        }
+      });
+    }
+    if (!items.length && group.my_voice_label) {
+      String(group.my_voice_label)
+        .split(/[,;/|]+/)
+        .forEach(pushPart);
+    }
+    if (!items.length && group.my_section_name) {
+      pushPart(group.my_section_name);
+    }
+    return items;
+  }
+
+  function fileMatchesMyParts(file, myParts) {
+    if (!myParts || !myParts.length) return true;
+    const partLabel = String(file?.part_label || "").trim();
+    if (!partLabel) return true;
+    return partMatches(partLabel, myParts);
   }
 
   function partMatches(filePart, myParts) {
@@ -354,7 +386,10 @@
     };
 
     const groups = agendaState.groups || [];
-    const projects = (spacesState || []).filter((space) => space.space_type === "project");
+    const activeGroupIds = new Set(groups.map((g) => g.id));
+    const projects = (spacesState || []).filter(
+      (space) => space.space_type === "project" && (!space.group_id || activeGroupIds.has(space.group_id)),
+    );
     if (groups.length) {
       addSection("Grupos");
       groups.forEach((group) => {
@@ -650,15 +685,13 @@
     const empty = $("projects-empty");
     if (!list || !empty) return;
     list.replaceChildren();
-    const groupSpaceIds = new Set(
-      (spacesState || [])
-        .filter((space) => space.space_type === "group" && space.group_id)
-        .map((space) => space.group_id),
-    );
-    const projects = (spacesState || []).filter(
-      (space) => space.space_type === "group"
-        || (space.space_type === "project" && (!space.group_id || !groupSpaceIds.has(space.group_id))),
-    );
+    const activeGroupIds = new Set((agendaState.groups || []).map((g) => g.id));
+    const projects = (spacesState || []).filter((space) => {
+      if (space.space_type !== "project") return false;
+      if (!space.group_id) return true;
+      if (!activeGroupIds.has(space.group_id)) return false;
+      return !activeGroupId || space.group_id === activeGroupId;
+    });
     empty.classList.toggle("hidden", projects.length > 0);
     projects.forEach((space) => {
       const row = document.createElement("div");
@@ -727,19 +760,64 @@
   function createMyPartsEditor(group) {
     const wrap = document.createElement("div");
     wrap.className = "my-parts";
+    if (String(group.kind || "").toLowerCase() === "personal") {
+      return wrap;
+    }
+    const parts = Array.isArray(group.my_parts) ? group.my_parts : [];
     const current = document.createElement("p");
     current.className = "my-parts-current";
-    const currentParts = group.my_voice_label || "Sin asignar";
-    const sectionText = group.my_section_name ? ` · ${group.my_section_name}` : "";
+    const summaryLabels = parts.length
+      ? parts.map((p) => [p.voice_label || p.voice_code, p.section_name].filter(Boolean).join(" · ")).filter(Boolean)
+      : (group.my_voice_label ? [[group.my_voice_label, group.my_section_name].filter(Boolean).join(" · ")] : []);
     const accessText = group.my_join_method === "code"
       ? "Acceso aceptado con el código de invitación."
       : group.my_join_method === "request"
         ? "Acceso aprobado por el responsable."
         : "Miembro del grupo.";
-    current.append("Mi parte: ");
+    current.append(parts.length > 1 ? "Mis puestos: " : "Mi parte: ");
     const strong = document.createElement("strong");
-    strong.textContent = currentParts;
-    current.append(strong, `${sectionText}. ${accessText}`);
+    strong.textContent = summaryLabels.length ? summaryLabels.join(" | ") : "Sin asignar";
+    current.append(strong, `. ${accessText}`);
+    wrap.append(current);
+
+    if (parts.length) {
+      const chips = document.createElement("div");
+      chips.className = "my-parts-list";
+      parts.forEach((part) => {
+        const chip = document.createElement("div");
+        chip.className = "dash-group-row";
+        const label = document.createElement("span");
+        const textParts = [part.voice_label || part.voice_code || "Sin voz", part.section_name].filter(Boolean);
+        label.textContent = textParts.join(" · ") + (part.is_primary ? " (principal)" : "");
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "button button-quiet button-small";
+        del.textContent = "Quitar";
+        del.addEventListener("click", async () => {
+          setBusy(del, true, "Quitando…");
+          try {
+            await request(
+              `/api/v1/groups/${encodeURIComponent(group.id)}/members/@me/parts/${encodeURIComponent(part.id)}`,
+              { method: "DELETE" },
+            );
+            group.my_parts = (group.my_parts || []).filter((item) => item.id !== part.id);
+            const first = group.my_parts[0] || null;
+            group.my_voice_label = first ? first.voice_label : null;
+            group.my_section_id = first ? first.section_id : null;
+            group.my_section_name = first ? first.section_name : null;
+            showMessage("dash-message", "Puesto eliminado.", "success");
+            renderProfileCard();
+          } catch (error) {
+            showMessage("dash-message", error.message, "error");
+          } finally {
+            setBusy(del, false);
+          }
+        });
+        chip.append(label, del);
+        chips.append(chip);
+      });
+      wrap.append(chips);
+    }
 
     const form = document.createElement("form");
     form.className = "my-parts-grid";
@@ -748,52 +826,67 @@
     const voiceInput = document.createElement("input");
     voiceInput.type = "text";
     voiceInput.maxLength = 128;
-    voiceInput.placeholder = "Soprano, piano, violín...";
-    voiceInput.value = group.my_voice_label || "";
+    voiceInput.placeholder = "Bajo, trompeta, soprano...";
     voiceLabel.append(voiceInput);
 
     const sectionLabel = document.createElement("label");
-    sectionLabel.textContent = "Sección";
+    sectionLabel.textContent = "Sección del grupo";
     const sectionSelect = document.createElement("select");
     sectionSelect.append(new Option("— Sin asignar —", ""));
     const directoryGroup = directoryState.groups.find((item) => item.id === group.id);
-    (directoryGroup?.sections || []).forEach((section) => {
-      sectionSelect.append(new Option(section.name, section.id));
-    });
-    if (group.my_section_id && !Array.from(sectionSelect.options).some((option) => option.value === group.my_section_id)) {
-      sectionSelect.append(new Option(group.my_section_name || "Sección actual", group.my_section_id));
+    const fillSections = (sections) => {
+      sectionSelect.replaceChildren(new Option("— Sin asignar —", ""));
+      (sections || []).forEach((section) => {
+        sectionSelect.append(new Option(section.name, section.id));
+      });
+    };
+    if (directoryGroup?.sections?.length) {
+      fillSections(directoryGroup.sections);
+    } else {
+      request(`/api/v1/groups/${encodeURIComponent(group.id)}/catalog`, {}, false)
+        .then((catalog) => { if (catalog?.section?.length) fillSections(catalog.section); })
+        .catch(() => {});
     }
-    sectionSelect.value = group.my_section_id || "";
     sectionLabel.append(sectionSelect);
 
     const save = document.createElement("button");
     save.type = "submit";
     save.className = "button button-outline button-small";
-    save.textContent = "Guardar mi parte";
+    save.textContent = parts.length ? "Añadir puesto" : "Guardar mi parte";
     form.append(voiceLabel, sectionLabel, save);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const vLabel = voiceInput.value.trim();
+      const sId = sectionSelect.value || null;
+      if (!vLabel && !sId) {
+        showMessage("dash-group-message", "Indica una voz/instrumento o elige una sección del grupo.", "error");
+        return;
+      }
       setBusy(save, true, "Guardando…");
       try {
-        await request(`/api/v1/groups/${encodeURIComponent(group.id)}/members/@me`, {
-          method: "PATCH",
+        const created = await request(`/api/v1/groups/${encodeURIComponent(group.id)}/members/@me/parts`, {
+          method: "POST",
           body: JSON.stringify({
-            voice_label: voiceInput.value.trim() || null,
-            section_id: sectionSelect.value || null,
+            voice_label: vLabel || null,
+            voice_code: vLabel ? normalizePart(vLabel).replace(/\s+/g, "_") : null,
+            section_id: sId,
           }),
         });
-        group.my_voice_label = voiceInput.value.trim() || null;
-        group.my_section_id = sectionSelect.value || null;
-        group.my_section_name = sectionSelect.selectedOptions[0]?.textContent || null;
-        showMessage("dash-group-message", "Tu voz/instrumento se ha guardado.", "success");
-        renderGroupCard();
+        group.my_parts = [...(group.my_parts || []), created];
+        if (created.is_primary || !group.my_voice_label) {
+          group.my_voice_label = created.voice_label || null;
+          group.my_section_id = created.section_id || null;
+          group.my_section_name = created.section_name || null;
+        }
+        showMessage("dash-message", "Puesto guardado en el grupo.", "success");
+        renderProfileCard();
       } catch (error) {
-        showMessage("dash-group-message", error.message, "error");
+        showMessage("dash-message", error.message, "error");
       } finally {
         setBusy(save, false);
       }
     });
-    wrap.append(current, form);
+    wrap.append(form);
     return wrap;
   }
 
@@ -836,6 +929,49 @@
     const groups = agendaState.groups || [];
     const content = $("dash-group-content");
     const empty = $("dash-group-empty");
+    if (activeProjectSpace && !activeProjectSpace.group_id) {
+      content.classList.remove("hidden");
+      empty.classList.add("hidden");
+      content.replaceChildren();
+      const identity = document.createElement("div");
+      identity.className = "group-identity";
+      const mark = document.createElement("span");
+      mark.className = "group-mark";
+      mark.textContent = (activeProjectSpace.name || "P").slice(0, 2).toUpperCase();
+      const box = document.createElement("div");
+      const title = document.createElement("h2");
+      title.textContent = activeProjectSpace.name;
+      const subtitle = document.createElement("p");
+      subtitle.className = "muted";
+      subtitle.textContent = activeProjectSpace.description || "Proyecto personal · Control total (sin voz ni sección obligatoria)";
+      box.append(title, subtitle);
+      identity.append(mark, box);
+      content.append(identity);
+      if (groups.length) {
+        const menu = document.createElement("div");
+        menu.className = "dash-group-menu";
+        const menuTitle = document.createElement("p");
+        menuTitle.className = "muted";
+        menuTitle.textContent = "Cambiar a uno de mis grupos";
+        menu.append(menuTitle);
+        groups.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "dash-group-row";
+          const name = document.createElement("span");
+          name.textContent = item.name;
+          const switchBtn = document.createElement("button");
+          switchBtn.type = "button";
+          switchBtn.className = "button button-outline button-small";
+          switchBtn.textContent = "Trabajar en este grupo";
+          switchBtn.addEventListener("click", () => setActiveGroup(item.id));
+          row.append(name, switchBtn);
+          menu.append(row);
+        });
+        content.append(menu);
+      }
+      renderProfileCard();
+      return;
+    }
     if (groups.length) {
       const group = groups.find((item) => item.id === activeGroupId) || groups[0];
       content.classList.remove("hidden");
@@ -866,7 +1002,6 @@
         code.append(strong);
         content.append(code);
       }
-      content.append(createMyPartsEditor(group));
       const paypalBanner = createPaypalBanner(group);
       if (paypalBanner) content.append(paypalBanner);
       const menu = document.createElement("div");
@@ -924,6 +1059,7 @@
         menu.append(row);
       });
       content.append(menu);
+      renderProfileCard();
       return;
     }
     content.classList.add("hidden");
@@ -956,6 +1092,47 @@
     (agendaState.entities || []).forEach((entity) => {
       select.append(new Option(`${entity.name} (${entity.kind})`, entity.id));
     });
+    renderProfileCard();
+  }
+
+  function renderProfileCard() {
+    const profile = currentProfile || {};
+    const nameEl = $("profile-card-name");
+    const emailEl = $("profile-card-email");
+    const voiceEl = $("profile-card-voice");
+    const sectionEl = $("profile-card-section");
+    if (nameEl) {
+      const fullName = profile.name || profile.nickname || "—";
+      nameEl.textContent = (profile.name && profile.nickname && profile.name !== profile.nickname)
+        ? `${profile.name} (@${profile.nickname})`
+        : fullName;
+    }
+    if (emailEl) {
+      emailEl.textContent = profile.email || "—";
+    }
+    const isPersonal = Boolean(activeProjectSpace && !activeProjectSpace.group_id);
+    const group = isPersonal ? null : activeGroup();
+    const isCollective = Boolean(group && String(group.kind || "").toLowerCase() !== "personal");
+    if (voiceEl && sectionEl) {
+      if (!isCollective) {
+        voiceEl.textContent = isPersonal ? "Espacio personal" : "Sin grupo activo";
+        sectionEl.textContent = "—";
+      } else {
+        const parts = Array.isArray(group.my_parts) ? group.my_parts : [];
+        const voices = Array.from(new Set(
+          (parts.length ? parts.map((item) => item.voice_label || item.voice_code) : [group.my_voice_label])
+            .map((v) => String(v || "").trim())
+            .filter(Boolean),
+        ));
+        const sections = Array.from(new Set(
+          (parts.length ? parts.map((item) => item.section_name) : [group.my_section_name])
+            .map((v) => String(v || "").trim())
+            .filter(Boolean),
+        ));
+        voiceEl.textContent = voices.length ? voices.join(", ") : "Sin asignar";
+        sectionEl.textContent = sections.length ? sections.join(", ") : "Sin asignar";
+      }
+    }
   }
 
   let articlesState = {items: [], current: null};
@@ -2025,8 +2202,13 @@ async function openGroupAdmin(item) {
     }
     formationSelect.value = formation;
     $("ga-member-count").value = item.member_count !== null && item.member_count !== undefined ? item.member_count : "";
-    $("ga-public-email").value = item.public_email || "";
+    $("ga-public-email").value = item.public_email || item.email || "";
     $("ga-website").value = item.website || "";
+    if ($("ga-logo-url")) $("ga-logo-url").value = item.logo_url || "";
+    if ($("ga-image-url")) $("ga-image-url").value = item.image_url || "";
+    if ($("ga-description")) $("ga-description").value = item.description || "";
+    if ($("ga-technical-description")) $("ga-technical-description").value = item.technical_description || "";
+    if ($("ga-editorial-mode")) $("ga-editorial-mode").value = item.editorial_mode || "";
     $("ga-social").value = item.social_links || "";
     $("ga-dissolution-enabled").checked = Boolean(item.dissolution_date);
     $("ga-dissolution-date").disabled = !item.dissolution_date;
@@ -2040,18 +2222,98 @@ async function openGroupAdmin(item) {
     renderGroupRows("venues");
     try {
       showMessage("ga-message", "", "");
-      const [catalog, members, joinRequests] = await Promise.all([
+      const [catalog, members, joinRequests, socialLinks] = await Promise.all([
         request(`/api/v1/groups/${encodeURIComponent(item.id)}/catalog`).catch(() => ({
           admin: [], musical: [], section: [],
         })),
         request(`/api/v1/groups/${encodeURIComponent(item.id)}/members`),
         request(`/api/v1/groups/${encodeURIComponent(item.id)}/join-requests`).catch(() => []),
+        request(`/api/v1/groups/${encodeURIComponent(item.id)}/social-links`).catch(() => []),
       ]);
       groupAdminState.catalog = catalog || { admin: [], musical: [], section: [] };
       groupAdminState.members = Array.isArray(members) ? members : [];
       groupAdminState.joinRequests = Array.isArray(joinRequests) ? joinRequests : [];
+      if (!$("ga-social").value && Array.isArray(socialLinks) && socialLinks.length) {
+        $("ga-social").value = socialLinks.map((link) => link.url || link.label).filter(Boolean).join(", ");
+      }
+      renderGroupSections();
       renderJoinRequests();
       renderGroupMembers();
+      loadSectionTemplates(item.type_code || "");
+    } catch (error) {
+      showMessage("ga-message", error.message, "error");
+    }
+  }
+
+  async function loadSectionTemplates(typeCode) {
+    const datalist = $("ga-section-templates");
+    if (!datalist) return;
+    try {
+      const qs = typeCode ? `?type_code=${encodeURIComponent(typeCode)}` : "";
+      const templates = await request(`/api/v1/catalog/section-templates${qs}`, {}, false);
+      datalist.replaceChildren();
+      const defaults = ["Soprano", "Mezzosoprano", "Contralto", "Tenor", "Barítono", "Bajo", "Piano", "Dirección"];
+      const names = new Set((Array.isArray(templates) ? templates : []).map((t) => t.name).filter(Boolean));
+      defaults.forEach((d) => names.add(d));
+      Array.from(names).forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        datalist.append(opt);
+      });
+    } catch (_) {}
+  }
+
+  function renderGroupSections() {
+    const container = $("ga-sections-list");
+    if (!container) return;
+    container.replaceChildren();
+    const sections = groupAdminState.catalog?.section || [];
+    if (!sections.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = "Todavía no hay secciones definidas. Añade las voces o familias de tu agrupación.";
+      container.append(empty);
+      return;
+    }
+    sections.forEach((sec) => {
+      const chip = document.createElement("span");
+      chip.className = "badge badge-muted";
+      chip.append(sec.name + " ");
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "button button-quiet button-small";
+      del.textContent = "×";
+      del.title = "Quitar sección";
+      del.addEventListener("click", async () => {
+        try {
+          await request(
+            `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/sections/${encodeURIComponent(sec.id)}`,
+            { method: "DELETE" },
+          );
+          showMessage("ga-message", `Sección «${sec.name}» eliminada.`, "success");
+          await openGroupAdmin(groupAdminState.group);
+        } catch (error) {
+          showMessage("ga-message", error.message, "error");
+        }
+      });
+      chip.append(del);
+      container.append(chip);
+    });
+  }
+
+  async function addGroupSection() {
+    const input = $("ga-section-input");
+    if (!input || !groupAdminState.group) return;
+    const name = input.value.trim();
+    if (!name) return;
+    try {
+      await request(
+        `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/sections`,
+        { method: "POST", body: JSON.stringify({ name }) },
+      );
+      input.value = "";
+      showMessage("ga-message", `Sección «${name}» añadida.`, "success");
+      await openGroupAdmin(groupAdminState.group);
     } catch (error) {
       showMessage("ga-message", error.message, "error");
     }
@@ -2138,7 +2400,7 @@ async function openGroupAdmin(item) {
       role.append(new Option("Miembro", "member", false, member.role === "member"));
       role.append(new Option("Gestor", "manager", false, member.role === "manager"));
       const admin = document.createElement("select");
-      admin.append(_options(catalog.admin, member.admin_role_id, "Cargo"));
+      admin.append(_options(catalog.admin, member.admin_role_id, "Miembro (sin cargo)"));
       const musical = document.createElement("select");
       musical.append(_options(catalog.musical, member.musical_role_id, "Rol musical"));
       const section = document.createElement("select");
@@ -2186,6 +2448,83 @@ async function openGroupAdmin(item) {
       });
       row.append(name, voiceLabel, role, admin, musical, section, save, remove);
       container.append(row);
+
+      // Puestos / voces adicionales gestionados exclusivamente por el gestor del grupo
+      const partsBox = document.createElement("div");
+      partsBox.className = "ga-member-parts";
+      const existingParts = Array.isArray(member.parts) ? member.parts : [];
+      if (existingParts.length) {
+        const list = document.createElement("div");
+        list.className = "ga-member-parts-list";
+        existingParts.forEach((part) => {
+          const pill = document.createElement("span");
+          pill.className = "badge badge-muted";
+          const label = [part.voice_label || part.voice_code, part.section_name].filter(Boolean).join(" · ") || "Puesto";
+          pill.append(label + " ");
+          const delPart = document.createElement("button");
+          delPart.type = "button";
+          delPart.className = "button button-quiet button-small";
+          delPart.textContent = "×";
+          delPart.title = "Quitar este puesto";
+          delPart.addEventListener("click", async () => {
+            try {
+              await request(
+                `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/members/${encodeURIComponent(member.user_sub)}/parts/${encodeURIComponent(part.id)}`,
+                { method: "DELETE" },
+              );
+              showMessage("ga-message", "Puesto eliminado.", "success");
+              await openGroupAdmin(groupAdminState.group);
+              void loadAgenda();
+            } catch (error) {
+              showMessage("ga-message", error.message, "error");
+            }
+          });
+          pill.append(delPart);
+          list.append(pill);
+        });
+        partsBox.append(list);
+      }
+      const addPartRow = document.createElement("div");
+      addPartRow.className = "ga-member-part-add";
+      const extraVoice = document.createElement("input");
+      extraVoice.type = "text";
+      extraVoice.maxLength = 128;
+      extraVoice.placeholder = "Añadir otro puesto (p. ej. Tenor, Trompeta…)";
+      const extraSection = document.createElement("select");
+      extraSection.append(_options(catalog.section, "", "Sección"));
+      const addPartBtn = document.createElement("button");
+      addPartBtn.type = "button";
+      addPartBtn.className = "button button-outline button-small";
+      addPartBtn.textContent = "+ Añadir puesto";
+      addPartBtn.addEventListener("click", async () => {
+        const v = extraVoice.value.trim();
+        const s = extraSection.value || null;
+        if (!v && !s) {
+          showMessage("ga-message", "Indica voz/instrumento o sección para añadir un puesto.", "error");
+          return;
+        }
+        try {
+          await request(
+            `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/members/${encodeURIComponent(member.user_sub)}/parts`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                voice_label: v || null,
+                voice_code: v ? normalizePart(v).replace(/\s+/g, "_") : null,
+                section_id: s,
+              }),
+            },
+          );
+          showMessage("ga-message", "Puesto añadido al miembro.", "success");
+          await openGroupAdmin(groupAdminState.group);
+          void loadAgenda();
+        } catch (error) {
+          showMessage("ga-message", error.message, "error");
+        }
+      });
+      addPartRow.append(extraVoice, extraSection, addPartBtn);
+      partsBox.append(addPartRow);
+      container.append(partsBox);
     });
   }
 
@@ -2222,6 +2561,12 @@ async function saveGroupData(event) {
           formation_type: $("ga-formation-type").value || null,
           member_count: $("ga-member-count").value ? parseInt($("ga-member-count").value, 10) : null,
           public_email: $("ga-public-email").value.trim() || null,
+          website: $("ga-website").value.trim() || null,
+          logo_url: $("ga-logo-url") ? ($("ga-logo-url").value.trim() || null) : null,
+          image_url: $("ga-image-url") ? ($("ga-image-url").value.trim() || null) : null,
+          description: $("ga-description") ? ($("ga-description").value.trim() || null) : null,
+          technical_description: $("ga-technical-description") ? ($("ga-technical-description").value.trim() || null) : null,
+          editorial_mode: $("ga-editorial-mode") ? ($("ga-editorial-mode").value || null) : null,
           language: languageArray,
           repertoire: repertoire.length ? repertoire : null,
           venues: venues.length ? venues : null,
@@ -2966,6 +3311,7 @@ async function saveGroupData(event) {
     }
     const profile = await request("/api/v1/auth/me", {}, false);
     showWorkspace(profile.nickname || profile.name || profile.email || email, profile);
+    scheduleSessionRefresh();
   }
   function unwrap(doc) {
     return doc && doc.success === true && Object.prototype.hasOwnProperty.call(doc,"data") ? doc.data : doc;
@@ -3646,6 +3992,10 @@ async function saveGroupData(event) {
   });
   $("ga-edit-form").addEventListener("submit",(event)=>{void saveGroupData(event);});
   $("ga-language-add").addEventListener("click", addGroupLanguage);
+  $("ga-section-add")?.addEventListener("click", () => { void addGroupSection(); });
+  $("ga-section-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); void addGroupSection(); }
+  });
   $("ga-language-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -3920,12 +4270,14 @@ async function saveGroupData(event) {
       setBusy(button, false);
     }
   });
-  $("account-label").addEventListener("click", () => {
+  function openProfileModal() {
     if (!currentProfile) return;
     renderProfileFields();
     showMessage("profile-message", "", "");
     $("profile-modal").classList.remove("hidden");
-  });
+  }
+  $("account-label").addEventListener("click", openProfileModal);
+  $("profile-open-editor")?.addEventListener("click", openProfileModal);
   const closeProfile = () => $("profile-modal").classList.add("hidden");
   $("profile-close").addEventListener("click", closeProfile);
   $("profile-cancel").addEventListener("click", closeProfile);
@@ -3966,6 +4318,7 @@ async function saveGroupData(event) {
         method: "PATCH", body: JSON.stringify(updates),
       });
       currentProfile = {...currentProfile, ...(updated || {}), ...updates};
+      if (typeof renderProfileCard === "function") renderProfileCard();
       const display = currentProfile.nickname || currentProfile.name || currentProfile.email || "Usuario";
       const initials = display.split(/\s+/).filter(Boolean);
       profileAvatarInitials = initials.length > 1
@@ -4487,6 +4840,12 @@ async function saveGroupData(event) {
       badge.textContent = work.status || "preparing";
       const actions = document.createElement("div");
       actions.className = "preparation-work-actions";
+      const workBtn = document.createElement("button");
+      workBtn.type = "button";
+      workBtn.className = "button button-primary button-small";
+      workBtn.textContent = "Trabajar";
+      workBtn.addEventListener("click", () => { void openWorkModalFor(work.id); });
+      actions.append(workBtn);
       if (canEditPreparation) {
         const editBtn = document.createElement("button");
         editBtn.type = "button";
@@ -4748,7 +5107,26 @@ async function saveGroupData(event) {
       player.append(note);
       return;
     }
-    const groups = availableWorkActions(work.files);
+    const matchingFiles = myParts.length
+      ? work.files.filter((file) => fileMatchesMyParts(file, myParts))
+      : work.files;
+    const filteredOutCount = work.files.length - matchingFiles.length;
+    const visibleFiles = (myParts.length && !workState.showAllFiles && matchingFiles.length)
+      ? matchingFiles
+      : work.files;
+    if (filteredOutCount > 0) {
+      const toggle = workActionButton(
+        workState.showAllFiles
+          ? "Ver solo mis partes"
+          : `Ver todos los archivos (${work.files.length})`,
+        () => {
+          workState.showAllFiles = !workState.showAllFiles;
+          renderWorkPlayer(work);
+        },
+      );
+      player.append(toggle);
+    }
+    const groups = availableWorkActions(visibleFiles);
     const audioKinds = [
       { key: "voces", label: "Voces" },
       { key: "midi", label: "MIDI" },
@@ -4969,6 +5347,11 @@ async function saveGroupData(event) {
     try{if(accessToken)await request("/api/v1/auth/logout",{method:"POST"},false);}catch(_){}
     accessToken=null;currentDraft=null;showLogin();
   });
+  if (["chorus-app", "localhost", "127.0.0.1"].includes(location.hostname)) {
+    document.querySelectorAll('a[href^="https://auth.openmusicrepository.com/"]').forEach((link) => {
+      link.href = link.href.replace("https://auth.openmusicrepository.com/", "http://osap-auth/");
+    });
+  }
   const query = new URLSearchParams(location.search);
   const handoffToken = query.get("token");
   const hashToken = new URLSearchParams(location.hash.replace(/^#/, "")).get("access_token");

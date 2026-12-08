@@ -9,7 +9,7 @@ $env:CHORUS_CONFIG="osap.toml"
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 9600
 ```
 
-La API inicializa las migraciones SQLite locales al arrancar. El almacenamiento privado y la base de datos están dentro de Chorus; no se accede a bases de datos OSAP ni a Cloudflare/R2.
+La API inicializa las migraciones de **MySQL/MariaDB** (`migrations/mysql/`) al arrancar (`CHORUS_DATABASE_URL` obligatorio; ver [mysql.md](mysql.md)). El almacenamiento privado y la base de datos están dentro de Chorus; no se accede a bases de datos OSAP ni a Cloudflare/R2.
 
 ## Interfaz web y Apache de desarrollo
 
@@ -34,13 +34,13 @@ Arranque del backend: ver el comando de la sección siguiente. Una vez levantado
 - GET /api/v1/works/{id}/integrity: comprueba que el fichero privado existe y que su SHA-256 y tamaño coinciden con la base de datos.
 - GET /api/v1/library y POST /api/v1/library/references: biblioteca personal y referencias OSAP sin duplicar contenido.
 - POST /api/v1/library/works/{id}: añade una obra propia a la biblioteca; se crea automáticamente al materializar.
-- GET/POST /api/v1/collections y POST/DELETE /api/v1/collections/{id}/items: colecciones personales.\n- GET /api/v1/works/{id}/integrity: comprueba que el fichero privado existe y que su SHA-256 y tamaño coinciden con la base de datos.\n- GET /api/v1/library y POST /api/v1/library/references: biblioteca personal y referencias OSAP sin duplicar contenido.\n- POST /api/v1/library/works/{id}: añade una obra propia a la biblioteca; se crea automáticamente al materializar.\n- GET/POST /api/v1/collections y POST/DELETE /api/v1/collections/{id}/items: colecciones personales.
+- GET/POST /api/v1/collections y POST/DELETE /api/v1/collections/{id}/items: colecciones personales.
 
 Todas las rutas de catálogo, borradores y carga requieren un access token de usuario válido y onboarding completado. Chorus lo valida mediante osap-auth /auth/me y lo reenvía a osap-api al consultar o descargar para conservar cuotas y analítica de usuario. El propietario se deriva del user_id devuelto por Auth, nunca del cuerpo de la petición.
 
 ## Límites del piloto
 
-- El motor de persistencia es SQLite para pruebas y desarrollo, no una decisión de producción.
+- El motor de persistencia vigente es MySQL/MariaDB 10.4 (`CHORUS_DATABASE_URL` obligatorio); SQLite se conserva solo como referencia histórica.
 - Los ficheros se guardan en almacenamiento local privado. No hay aún backend de almacenamiento distribuido ni recuperación ante desastre.
 - La API de catálogo depende de los endpoints actuales documentados en work-creation-api.md; la forma de los DTO debe seguir contrastándose con respuestas de la instancia desplegada.
 - La integración de MuseEncore requiere exportar .mxl y subirlo a Chorus; no hay callback remoto de exportación.

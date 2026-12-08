@@ -83,13 +83,10 @@ El SHA-256 es nullable y no único; storage_pointer es opaco e interno y no se e
 ## Decisiones técnicas pendientes
 
 - Congelar el modelo V6 completo, incluidos créditos, clasificaciones, serialización e IDs.
-- Elegir motor definitivo de base de datos y estrategia de migraciones para Chorus.
-- Definir la persistencia y recuperación de ficheros del almacenamiento propio.
-- Contratos reales de osap-auth y lectura OSAP.
-- Integración de Muse-encore.
+- Definir la persistencia distribuida y recuperación de ficheros del almacenamiento propio.
 - Contrato de entrada/salida del módulo Chorus Study.
-- Compartición, permisos y publicación futura.
-- Ejecutar pytest sobre el repositorio y cerrar cualquier fallo antes de considerar validada la migración.
+- Publicación/exportación futura hacia OSAP.
+- Endurecimiento de audiencia `chorus-api` en `osap-auth` (CH-016).
 
 
 ## CH-013 — Draft de aplicación antes de materializar V6
@@ -119,7 +116,7 @@ Una audiencia `chorus-api` es el endurecimiento previsto: requiere añadirla a `
 
 ## CH-017 — El espacio de trabajo es `groups`, no una entidad superior
 
-**Estado:** Propuesta. Pendiente de aprobación.
+**Estado:** Aceptada e implementada (migraciones `037`–`042`, tabla `spaces` ligada a `groups`).
 
 Los espacios de trabajo (personal, grupo, proyecto) se modelan ampliando `groups` con
 `kind` (`personal` / `grupo` / `proyecto`), `owner_sub`, `personal_of` y `archived_at`.
@@ -137,7 +134,7 @@ Detalle completo en [workspaces-and-preparation.md](workspaces-and-preparation.m
 
 ## CH-018 — Las obras de un trabajo se referencian, no se duplican
 
-**Estado:** Propuesta. Pendiente de aprobación.
+**Estado:** Aceptada e implementada (`preparation_work_items`, migración `038`).
 
 La relación trabajo ↔ obra se modela con `preparation_work_items`, que referencia
 `works.id` (y opcionalmente `resources.id` como selección concreta). Una obra en varios
@@ -147,10 +144,36 @@ No se copia la obra ni sus ficheros. Se respeta la arquitectura V6 Work → Reso
 
 ## CH-019 — La propiedad no se transfiere al convertir un espacio personal
 
-**Estado:** Propuesta. Pendiente de aprobación.
+**Estado:** Aceptada e implementada.
 
 Convertir un espacio personal en proyecto requiere confirmación explícita del
 propietario. La biblioteca personal (`library_items`) no se comparte en la conversión;
 las obras permanecen en `works` con su `owner_sub` original.
 
 Esto evita exponer contenidos personales por invitar a otra persona sin intención.
+
+## CH-020 — Identidad única en `osap-auth` y perfiles musicales múltiples por grupo (`group_member_parts`)
+
+**Estado:** Aceptada e implementada (migración `049_group_member_parts.sql`).
+
+Chorus **no** mantiene una tabla `users` propia ni duplica identidad: `osap-auth.users`
+es la única fuente de verdad de la persona (`id` UUID canónico = `user_sub`).
+
+El perfil musical es **contextual** (CH-004) y **múltiple dentro de un mismo grupo**:
+una misma persona puede pertenecer a varias agrupaciones (o crear su propio grupo/espacio
+personal) y, dentro de una misma banda o coral, desempeñar más de una voz o instrumento
+(por ejemplo, **Bajo** y **Trompeta**) para el reparto automático de partituras.
+
+Se mantiene la separación en cuatro niveles:
+1. `osap-auth.users`: identidad global de la persona.
+2. `groups`: agrupación musical (coral, banda, grupo de cámara o grupo personal).
+3. `group_members`: una sola fila por `(group_id, user_sub)` para pertenencia, permisos
+   (`member`/`manager`), cargo administrativo y preferencias de notificación (evita duplicar
+   asistencias o avisos).
+4. `group_member_parts`: 1..N filas por `group_member_id` con `(section_id, voice_code,
+   voice_label, musical_role_id, is_section_leader, is_primary, active)`.
+
+El reparto y autorización de recursos/partituras restringidos por sección o parte se evalúa
+contra **todos** los perfiles activos de `group_member_parts` del miembro, manteniendo la
+proyección del perfil primario (`is_primary = 1`) en los campos heredados de `group_members`
+para compatibilidad con clientes existentes.

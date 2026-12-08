@@ -146,6 +146,11 @@ if ($targets.Count -eq 0) {
         if ((Get-PortPids $Port).Count -eq 0) { break }
         Start-Sleep -Milliseconds 500
     }
+    if ((Get-PortPids $Port).Count -eq 0) {
+        # El puerto quedo liberado: cualquier error de taskkill sobre un PID hijo
+        # ya terminado por /T no debe marcar el reinicio como fallido.
+        $exitCode = 0
+    }
     if ((Get-PortPids $Port).Count -gt 0) {
         # El proceso esta elevado (lo arranco restart-dev.ps1): reintentar como admin.
         if (-not (Test-Admin) -and -not $NoElevate) {
@@ -224,7 +229,7 @@ if ($code) {
     Write-Host "API: http://127.0.0.1:$Port   (proxy Apache: http://chorus-app/api/)" -ForegroundColor Cyan
     Write-Host "Web: http://chorus-app   (frontend estatico, sin build)" -ForegroundColor Cyan
     Write-Host "Logs: $LogDir\chorus.out.log / chorus.err.log" -ForegroundColor Cyan
-    exit $exitCode
+    exit 0
 }
 
 Write-Host "  FALLO: chorus no responde en $Health" -ForegroundColor Red

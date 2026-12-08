@@ -67,6 +67,7 @@ MIGRATIONS = [
     "046_group_member_section_leader.sql",
     "047_section_leader_role.sql",
     "048_prep_file_item.sql",
+    "049_group_member_parts.sql",
 ]
 REQUIRED_TABLES = {
     "works", "resources", "files", "creation_drafts", "editor_source_tokens",

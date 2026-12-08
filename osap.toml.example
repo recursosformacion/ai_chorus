@@ -22,7 +22,7 @@ base_url = "http://osap-auth/auth-api"
 
 [osap]
 # Base URL of osap-api (for catalog searches, downloads)
-base_url = "http://osap-api"
+api_base_url = "http://osap-api"
 
 [editor]
 # MuseEncore editor URL (for editor source tokens)

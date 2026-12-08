@@ -1,4 +1,9 @@
 (() => {
+  if (["chorus-app", "localhost", "127.0.0.1"].includes(location.hostname)) {
+    document.querySelectorAll('a[href^="https://auth.openmusicrepository.com/"]').forEach((link) => {
+      link.href = link.href.replace("https://auth.openmusicrepository.com/", "http://osap-auth/");
+    });
+  }
   const form = document.getElementById("alta-form");
   const message = document.getElementById("alta-message");
   const submit = document.getElementById("alta-submit");

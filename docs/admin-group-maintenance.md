@@ -97,7 +97,7 @@ Ambos endpoints de alta (`/api/v1/admin/groups/{id}/members` y `/api/v1/groups/{
 
 ```
 _verify_member_identity(body.user_sub)
-  → IdentityClient.resolve_one(user_sub)      # GET /auth/m2m/users?ids=<uuid>
+  → IdentityClient.resolve_identity(user_sub) # GET /auth/m2m/users?ids=<uuid>
       - Auth no reconoce el id  → 400, sin insertar filas
       - Auth no disponible      → 503, sin insertar filas
       - Éxito                   → nombre canónico de Auth
@@ -283,7 +283,7 @@ Si una herramienta administrativa de OSAP necesita dar de alta, debe usar `POST 
 - La búsqueda por correo/nickname depende de un contrato nuevo en `osap-auth` (§8).
 - La reactivación de una membresía existente (`PATCH .../members/{sub}` con `status=active`) no reverifica la identidad: el `user_sub` ya se verificó en el alta original. Las membresías creadas antes de esta integración no se reverifican.
 
-## 6. Mantenimiento de la ficha de participación
+## 11. Mantenimiento de la ficha de participación
 
 El gestor del grupo puede actualizar en cada pertenencia:
 - Voz o instrumento (`voice_label`).
