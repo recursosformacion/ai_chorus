@@ -267,6 +267,8 @@
               <div class="ga-card-head"><h3 class="ga-card-title">Contacto</h3><span class="ga-chevron" aria-hidden="true">⌃</span></div>
               <label class="ga-field"><span>Email público</span><input id="ga-public-email" type="email" maxlength="254" placeholder="coro@ejemplo.es"></label>
               <label class="ga-field"><span>Web</span><input id="ga-website" type="url" maxlength="1024" placeholder="https://"></label>
+              <label class="ga-field"><span>URL del logo</span><input id="ga-logo-url" type="url" maxlength="1024" placeholder="https://"></label>
+              <label class="ga-field"><span>URL de portada</span><input id="ga-image-url" type="url" maxlength="1024" placeholder="https://"></label>
               <label class="ga-field"><span>Redes sociales</span><input id="ga-social" maxlength="1024" placeholder="Instagram, Facebook, YouTube…"></label>
             </article>
           </aside>
@@ -332,6 +334,18 @@
               </div>
             </div>
             <div class="ga-block">
+              <label class="ga-field"><span>Descripción pública</span><textarea id="ga-description" rows="2" maxlength="4000" placeholder="Presentación pública de la agrupación…"></textarea></label>
+              <label class="ga-field"><span>Descripción técnica / musical</span><textarea id="ga-technical-description" rows="2" maxlength="4000" placeholder="Plantilla, afinación, requisitos técnicos…"></textarea></label>
+              <label class="ga-field ga-field-inline"><span>Modo editorial</span>
+                <select id="ga-editorial-mode">
+                  <option value="">Sin definir</option>
+                  <option value="open">Abierto (publicación directa)</option>
+                  <option value="moderated">Moderado (revisión previa)</option>
+                  <option value="closed">Cerrado (solo gestores)</option>
+                </select>
+              </label>
+            </div>
+            <div class="ga-block">
               <span class="ga-block-title">Idiomas habituales</span>
               <div class="ga-input-row">
                 <input id="ga-language-input" maxlength="40" placeholder="Añadir idioma (ca, es, en…)">
@@ -361,6 +375,16 @@
           <button id="ga-save" class="button button-primary" type="submit">Guardar datos</button>
         </div>
       </form>
+      <details class="ga-members-block" id="ga-sections-block">
+        <summary>Secciones y voces de la agrupación</summary>
+        <p class="muted small">Define las cuerdas, voces o familias de instrumentos de tu agrupación (p. ej. Soprano, Contralto, Tenor, Bajo, Metales…). Son las opciones disponibles al asignar miembros.</p>
+        <div id="ga-sections-list" class="ga-chips"></div>
+        <div class="ga-input-row">
+          <input id="ga-section-input" list="ga-section-templates" maxlength="160" placeholder="Añadir sección o voz (p. ej. Barítono, Trompeta…)">
+          <datalist id="ga-section-templates"></datalist>
+          <button id="ga-section-add" class="button button-outline button-small" type="button">+ Añadir sección</button>
+        </div>
+      </details>
       <details class="ga-members-block" id="ga-members-block">
         <summary>Miembros y roles</summary>
         <p class="muted small">Voz o instrumento, cargo, rol musical y sección de cada participante. Los datos personales de la cuenta los modifica cada usuario.</p>
@@ -460,15 +484,17 @@
       </div>
       <form id="login-form" class="panel login-panel">
         <h2>Entrar en Chorus</h2>
-        <p class="muted">Utiliza tu cuenta de OSAP.</p>
-        <button id="oidc-login" class="button button-outline button-wide" type="button">Entrar con OSAP (Google, GitHub o correo)</button>
-        <a class="button button-primary button-wide" href="https://auth.openmusicrepository.com/auth/register" rel="noopener">Crear una cuenta</a>
-        <p class="muted login-note">Si aún no tienes cuenta OSAP, créala y vuelve aquí para entrar. ¿Tu coral aún no está? <a href="/alta.html">Solicita el alta</a> · <a href="/planes.html">Planes y límites</a>.</p>
+        <p class="muted">Accede con tu cuenta única de OSAP.</p>
+        <button id="oidc-login" class="button button-primary button-wide" type="button">Entrar con OSAP</button>
+        <p class="muted login-subhint">Google, GitHub o correo electrónico</p>
+        <a class="button button-outline button-wide" href="https://auth.openmusicrepository.com/auth/register" rel="noopener">Crear cuenta OSAP</a>
+        <p class="muted login-note">¿Tu coral aún no está? <a class="inline-link" href="/alta.html">Solicita el alta</a> · <a class="inline-link" href="/planes.html">Planes y límites</a>.</p>
+        <div class="login-divider"><span>o entra con correo y contraseña</span></div>
         <label for="email">Correo electrónico</label>
         <input id="email" name="email" type="email" autocomplete="username" required>
         <label for="password">Contraseña</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="button button-primary button-wide" type="submit">Entrar</button>
+        <button class="button button-outline button-wide" type="submit">Entrar con correo</button>
         <p id="login-error" class="message error" role="alert"></p>
       </form>
     </section>
@@ -618,9 +644,13 @@
                 <p id="avatar-message" class="message" role="status"></p>
               </div>
             </div>
-            <div class="voice-row">
-              <div><span class="fact-label">Voz / instrumento</span><strong>Sin asignar</strong></div>
-              <div><span class="fact-label">Sección</span><strong>Sin asignar</strong></div>
+            <div class="voice-row" id="profile-card-account">
+              <div><span class="fact-label">Usuario</span><strong id="profile-card-name">—</strong></div>
+              <div><span class="fact-label">Correo</span><strong id="profile-card-email">—</strong></div>
+            </div>
+            <div class="voice-row" id="profile-card-participation">
+              <div><span class="fact-label">Voz / instrumento</span><strong id="profile-card-voice">—</strong></div>
+              <div><span class="fact-label">Sección</span><strong id="profile-card-section">—</strong></div>
             </div>
             <fieldset class="channel-list">
               <legend>Canales para comunicados</legend>
@@ -650,7 +680,10 @@
               </label>
             </fieldset>
             <p class="channel-note" id="dash-channel-note">WhatsApp y SMS los contrata tu entidad. Puedes pedirle al responsable que los active; tú decides después si los usas.</p>
-            <button class="button button-outline button-small" type="button" id="dash-notify">Avisar al responsable</button>
+            <div class="event-actions">
+              <button class="button button-outline button-small" type="button" id="dash-notify">Avisar al responsable</button>
+              <button class="button button-primary button-small" type="button" id="profile-open-editor">Editar mi perfil</button>
+            </div>
             <p id="dash-message" class="message" role="status"></p>
           </article>
 

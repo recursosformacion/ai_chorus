@@ -14,3 +14,12 @@
 .account-label{border:0;background:transparent;display:flex;align-items:center;gap:8px;padding:4px 0;font:inherit;font-size:15px;color:var(--muted);cursor:pointer}
 .account-label:hover{color:var(--green)}
 .account-label:focus-visible{outline:2px solid var(--green);outline-offset:4px;border-radius:6px}
+
+/* Jerarquía limpia en tarjeta de login de Chorus */
+.login-panel .button{margin-top:12px}
+.login-subhint{margin:6px 0 4px;text-align:center;font-size:13px}
+.login-note{margin:14px 0 6px;font-size:13.5px;line-height:1.5}
+.login-note .inline-link,.login-note .inline-link:visited{color:var(--green);text-decoration:underline;text-underline-offset:2px}
+.login-note .inline-link:hover{opacity:.8}
+.login-divider{display:flex;align-items:center;gap:10px;margin:16px 0 4px;font-size:12.5px;color:var(--muted)}
+.login-divider::before,.login-divider::after{content:"";flex:1;height:1px;background:var(--line)}
