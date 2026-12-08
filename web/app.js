@@ -3244,19 +3244,30 @@ async function saveGroupData(event) {
         "chorus_oidc_auto_at=" + Date.now() + "; path=/; SameSite=Lax; Max-Age=120";
     } catch (_) { /* almacenamiento opcional */ }
   }
-  function maybeAutoOidc() {
+  function ssoAuthOrigin() {
+    const host = (location.hostname || "").toLowerCase();
+    if (host === "openmusicrepository.com" || host.endsWith(".openmusicrepository.com")) {
+      return "https://auth.openmusicrepository.com";
+    }
+    return null;
+  }
+  async function maybeAutoOidc() {
     const params = new URLSearchParams(location.search);
     if (params.get("local") === "1") return;
-    const forceSso = params.get("sso") === "1";
-    if (forceSso) {
-      params.delete("sso");
-      const clean = `${location.pathname}${params.toString() ? `?${params.toString()}` : ""}${location.hash}`;
-      try { window.history.replaceState(null, "", clean); } catch (_) {}
-      markOidcAutoAt();
-      void startOidcRedirect();
+    if (Date.now() - readOidcAutoAt() < 15000) return;
+    const origin = ssoAuthOrigin();
+    if (origin) {
+      try {
+        const res = await fetch(`${origin}/auth/session`, { credentials: "include" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || data.authenticated !== true) return;
+      } catch (_) {
+        return;
+      }
+    } else if (Date.now() - readOidcAutoAt() < 120000) {
       return;
     }
-    if (Date.now() - readOidcAutoAt() < 120000) return;
     markOidcAutoAt();
     void startOidcRedirect();
   }
@@ -5350,6 +5361,7 @@ async function saveGroupData(event) {
 
   $("logout-button").addEventListener("click",async()=>{
     try{if(accessToken)await request("/api/v1/auth/logout",{method:"POST"},false);}catch(_){}
+    try{const o=ssoAuthOrigin();if(o)await fetch(`${o}/auth/sso/logout`,{method:"POST",credentials:"include"});}catch(_){}
     accessToken=null;currentDraft=null;showLogin();
   });
   if (["chorus-app", "localhost", "127.0.0.1"].includes(location.hostname)) {
