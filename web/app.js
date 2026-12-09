@@ -2256,19 +2256,35 @@ async function openGroupAdmin(item) {
   async function loadSectionTemplates(typeCode) {
     const datalist = $("ga-section-templates");
     if (!datalist) return;
+    const defaults = [
+      // Voces
+      "Soprano", "Soprano 1", "Soprano 2", "Mezzosoprano",
+      "Contralto", "Contralto 1", "Contralto 2", "Contratenor",
+      "Tenor", "Tenor 1", "Tenor 2", "Barítono", "Bajo", "Bajo 1", "Bajo 2",
+      // Cuerda, viento, teclado y percusión
+      "Piano", "Órgano", "Clave", "Guitarra", "Arpa", "Laúd", "Bandurria", "Mandolina",
+      "Violín", "Violín 1", "Violín 2", "Viola", "Violonchelo", "Contrabajo",
+      "Flauta", "Flauta dulce", "Oboe", "Clarinete", "Fagot", "Saxofón",
+      "Trompa", "Trompeta", "Trombón", "Tuba", "Timbales", "Percusión", "Acordeón",
+    ];
+    let templates = [];
     try {
       const qs = typeCode ? `?type_code=${encodeURIComponent(typeCode)}` : "";
-      const templates = await request(`/api/v1/catalog/section-templates${qs}`, {}, false);
-      datalist.replaceChildren();
-      const defaults = ["Soprano", "Mezzosoprano", "Contralto", "Tenor", "Barítono", "Bajo", "Piano", "Dirección"];
-      const names = new Set((Array.isArray(templates) ? templates : []).map((t) => t.name).filter(Boolean));
-      defaults.forEach((d) => names.add(d));
-      Array.from(names).forEach((name) => {
-        const opt = document.createElement("option");
-        opt.value = name;
-        datalist.append(opt);
-      });
+      const res = await request(`/api/v1/catalog/section-templates${qs}`, {}, false);
+      if (Array.isArray(res)) templates = res;
     } catch (_) {}
+    datalist.replaceChildren();
+    const names = new Set();
+    templates.forEach((t) => {
+      const n = String(t.name || "").trim();
+      if (n && !/^direcci[oó]n$/i.test(n) && !/^director/i.test(n)) names.add(n);
+    });
+    defaults.forEach((d) => names.add(d));
+    Array.from(names).forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      datalist.append(opt);
+    });
   }
 
   function renderGroupSections() {
@@ -2335,22 +2351,43 @@ async function openGroupAdmin(item) {
     const adminSel = $("ga-admin-role-select");
     const musicalSel = $("ga-musical-role-select");
     if (!adminSel || !musicalSel) return;
+    const fallbackItems = [
+      { scope: "admin", code: "director", name: "Dirección" },
+      { scope: "admin", code: "subdirector", name: "Subdirección" },
+      { scope: "admin", code: "president", name: "Presidencia" },
+      { scope: "admin", code: "vicepresident", name: "Vicepresidencia" },
+      { scope: "admin", code: "secretary", name: "Secretaría" },
+      { scope: "admin", code: "treasurer", name: "Tesorería" },
+      { scope: "admin", code: "librarian", name: "Archivo / Partituras" },
+      { scope: "admin", code: "coordinator", name: "Coordinación" },
+      { scope: "admin", code: "vocal", name: "Vocalía de junta" },
+      { scope: "musical", code: "singer", name: "Cantante / Coralista" },
+      { scope: "musical", code: "section_leader", name: "Jefe de cuerda" },
+      { scope: "musical", code: "soloist", name: "Solista" },
+      { scope: "musical", code: "accompanist", name: "Pianista acompañante" },
+      { scope: "musical", code: "instrumentalist", name: "Instrumentista" },
+      { scope: "musical", code: "vocal_coach", name: "Preparación vocal" },
+      { scope: "musical", code: "concertmaster", name: "Concertino" },
+    ];
+    let items = [];
     try {
       const q = typeCode ? `?type_code=${encodeURIComponent(typeCode)}` : "";
-      const items = await request(`/api/v1/catalog/role-templates${q}`);
-      const populate = (sel, scope, placeholder) => {
-        sel.replaceChildren();
-        sel.append(new Option(placeholder, ""));
-        items.filter((t) => t.scope === scope).forEach((t) => {
-          const opt = new Option(t.name, t.code);
-          opt.dataset.defaultName = t.name;
-          sel.append(opt);
-        });
-        sel.append(new Option("Otro (escribir nombre)…", "__custom__"));
-      };
-      populate(adminSel, "admin", "Elegir cargo estándar…");
-      populate(musicalSel, "musical", "Elegir rol musical estándar…");
+      const res = await request(`/api/v1/catalog/role-templates${q}`, {}, false);
+      if (Array.isArray(res) && res.length) items = res;
     } catch (_) {}
+    if (!items.length) items = fallbackItems;
+    const populate = (sel, scope, placeholder) => {
+      sel.replaceChildren();
+      sel.append(new Option(placeholder, ""));
+      items.filter((t) => t.scope === scope).forEach((t) => {
+        const opt = new Option(t.name, t.code);
+        opt.dataset.defaultName = t.name;
+        sel.append(opt);
+      });
+      sel.append(new Option("Otro (escribir nombre)…", "__custom__"));
+    };
+    populate(adminSel, "admin", "Elegir cargo estándar…");
+    populate(musicalSel, "musical", "Elegir rol musical estándar…");
   }
 
   function renderGroupRoles() {

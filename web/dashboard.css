@@ -679,3 +679,11 @@ body.is-embed-admin #workspace-view{display:none!important}
 .embed-entity-meta{display:flex;flex-direction:column;gap:4px;min-width:0}
 .embed-entity-name{font-size:15px;font-weight:600;color:#1f2d28}
 .embed-entity-badges{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:#5a6962}
+
+/* Ficha de entidad amplia con un único scroll fluido (sin cajas atrapadas en 34vh) */
+.group-admin-panel{width:min(1240px,98vw);height:min(96vh,1100px);max-height:96vh;overflow-y:auto!important;display:block!important}
+.group-admin-panel .ga-form{flex:none!important;overflow:visible!important}
+.group-admin-panel .ga-members-block{max-height:none!important;overflow:visible!important;padding:14px 22px 22px}
+.group-admin-panel .ga-input-row select{min-height:36px;border:1px solid #ddd6c7;border-radius:9px;background:#fff;padding:6px 10px;font:500 13px "DM Sans",sans-serif;color:#26332e}
+body.is-embed-admin #group-admin-modal{padding:0;background:#f7f5f0}
+body.is-embed-admin .group-admin-panel{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border:0;box-shadow:none}
