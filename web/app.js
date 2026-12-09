@@ -5451,25 +5451,46 @@ async function saveGroupData(event) {
     }
 
     audioKinds.forEach((item) => {
+      const list = groups[item.key];
       const track = document.createElement("div");
       track.className = "work-player-track";
       const label = document.createElement("span");
       label.className = "work-player-label";
-      label.textContent = `Escuchar ${item.label.toLowerCase()}`;
-      const select = document.createElement("select");
-      select.setAttribute("aria-label", `Archivo de ${item.label}`);
-      groups[item.key].forEach((file) => {
-        select.append(new Option(file.part_label ? `${file.part_label} · ${file.name || ""}` : (file.name || "Archivo"), file.file_id));
-      });
-      if (myParts.length) {
-        const mine = groups[item.key].find((file) => partMatches(file.part_label, myParts));
-        if (mine) select.value = mine.file_id;
+      label.textContent = item.label;
+      track.append(label);
+      if (list.length <= 6) {
+        const chips = document.createElement("div");
+        chips.className = "work-voice-chips";
+        list.forEach((file) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "work-voice-btn";
+          const shortLbl = file.part_label || file.name || "Audio";
+          btn.textContent = `▶ ${shortLbl}`;
+          btn.addEventListener("click", () => {
+            player.querySelectorAll(".work-voice-btn.active").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            void playWorkAudio(work, file, `${item.label} · ${shortLbl}`);
+          });
+          chips.append(btn);
+        });
+        track.append(chips);
+      } else {
+        const select = document.createElement("select");
+        select.setAttribute("aria-label", `Archivo de ${item.label}`);
+        list.forEach((file) => {
+          select.append(new Option(file.part_label ? `${file.part_label} · ${file.name || ""}` : (file.name || "Archivo"), file.file_id));
+        });
+        if (myParts.length) {
+          const mine = list.find((file) => partMatches(file.part_label, myParts));
+          if (mine) select.value = mine.file_id;
+        }
+        const play = workActionButton("▶ Escuchar", () => {
+          const file = list.find((entry) => entry.file_id === select.value);
+          if (file) void playWorkAudio(work, file, `${item.label}${file.part_label ? " · " + file.part_label : ""}`);
+        });
+        track.append(select, play);
       }
-      const play = workActionButton("Escuchar", () => {
-        const file = groups[item.key].find((entry) => entry.file_id === select.value);
-        if (file) void playWorkAudio(work, file, `${item.label}${file.part_label ? " · " + file.part_label : ""}`);
-      });
-      track.append(label, select, play);
       player.append(track);
     });
 
@@ -5620,7 +5641,32 @@ async function saveGroupData(event) {
   }
 
   $("repertoire-work").addEventListener("click", () => { void openWorkModal(); });
-  $("work-close").addEventListener("click", closeWorkModal);
+  $("work-toggle-list")?.addEventListener("click", () => {
+    const panel = document.querySelector(".work-panel");
+    if (!panel) return;
+    const collapsed = panel.classList.toggle("list-collapsed");
+    $("work-toggle-list").setAttribute("aria-expanded", collapsed ? "false" : "true");
+  });
+  $("work-fullscreen")?.addEventListener("click", async () => {
+    const panel = document.querySelector(".work-panel");
+    if (!panel) return;
+    try {
+      if (!document.fullscreenElement) {
+        await panel.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (_) {}
+  });
+  document.addEventListener("fullscreenchange", () => {
+    const btn = $("work-fullscreen");
+    if (!btn) return;
+    btn.textContent = document.fullscreenElement ? "✕ Salir pantalla completa" : "⛶ Pantalla completa";
+  });
+  $("work-close").addEventListener("click", () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    closeWorkModal();
+  });
   $("work-modal").addEventListener("click", (event) => {
     if (event.target === $("work-modal")) closeWorkModal();
   });

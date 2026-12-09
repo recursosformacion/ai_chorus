@@ -124,9 +124,18 @@ def _pdf_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def _write_pdf(path: Path, title: str, composer: str, notes: str) -> tuple[int, str]:
-    """Genera un PDF válido con portada/guía SATB de la partitura."""
+def _write_pdf(path: Path, title: str, composer: str, notes: str, *, work_index: int = 0) -> tuple[int, str]:
+    """Usa un PDF real multipágina de partitura local si existe; si no, genera uno válido."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    real_pdfs = sorted(
+        p for p in (ROOT / "var" / "private" / "preparation").rglob("*.pdf")
+        if GROUP_ID not in str(p) and p.stat().st_size > 30000
+    )
+    if real_pdfs:
+        src = real_pdfs[(work_index - 1) % len(real_pdfs)]
+        raw = src.read_bytes()
+        path.write_bytes(raw)
+        return len(raw), hashlib.sha256(raw).hexdigest()
     lines = [
         ("F1", 20, 72, 750, _pdf_escape(title)),
         ("F1", 13, 72, 722, _pdf_escape(f"Compositor: {composer}")),
@@ -394,7 +403,7 @@ def main() -> int:
             # Partitura PDF + 4 audios SATB
             spec_list: list[tuple[str, str, str, str, int, str, str]] = []
             pdf_disk_name = f"{slug}_partitura.pdf"
-            pdf_size, pdf_sha = _write_pdf(disk_dir / pdf_disk_name, title, composer, notes)
+            pdf_size, pdf_sha = _write_pdf(disk_dir / pdf_disk_name, title, composer, notes, work_index=w_idx)
             spec_list.append(
                 ("score", "Partitura general", f"{title} - Partitura SATB.pdf", "application/pdf", pdf_size, pdf_sha, pdf_disk_name)
             )

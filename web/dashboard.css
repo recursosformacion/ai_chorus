@@ -687,3 +687,26 @@ body.is-embed-admin #workspace-view{display:none!important}
 .group-admin-panel .ga-input-row select{min-height:36px;border:1px solid #ddd6c7;border-radius:9px;background:#fff;padding:6px 10px;font:500 13px "DM Sans",sans-serif;color:#26332e}
 body.is-embed-admin #group-admin-modal{padding:0;background:#f7f5f0}
 body.is-embed-admin .group-admin-panel{width:100%;max-width:100%;height:100%;max-height:100%;border-radius:0;border:0;box-shadow:none}
+
+/* Estudio a pantalla completa de Obras en preparación */
+#work-modal{padding:0!important;z-index:95}
+.work-panel{width:100vw!important;max-width:100vw!important;height:100dvh!important;max-height:100dvh!important;border-radius:0!important;border:0!important}
+.work-head{padding:8px 16px!important;min-height:48px;gap:12px}
+.work-head-left{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.work-head-titles{display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap}
+.work-head-titles h2{margin:0;font-size:16px!important;white-space:nowrap}
+.work-head-titles p{margin:0;font-size:12px;color:#6d7d74;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.work-head-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.work-body{display:grid;grid-template-columns:240px minmax(0,1fr);flex:1;min-height:0}
+.work-panel.list-collapsed .work-body{grid-template-columns:minmax(0,1fr)}
+.work-panel.list-collapsed .work-list{display:none}
+.work-player{display:flex;flex-wrap:wrap;gap:6px 12px;padding:7px 14px!important;border-bottom:1px solid #e7e1d3;background:#fffdf8;flex:0 0 auto;align-items:center}
+.work-voice-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.work-voice-btn{border:1px solid #d5cebe;background:#fff;color:#26332e;border-radius:999px;padding:4px 10px;font:600 12px "DM Sans",sans-serif;cursor:pointer;transition:background .12s,border-color .12s}
+.work-voice-btn:hover{background:#eef3ec;border-color:#9db896}
+.work-voice-btn.active{background:#284c40;border-color:#284c40;color:#fff}
+.work-audio{flex:1 1 240px!important;min-width:200px;max-width:420px;height:34px!important;margin-top:0!important}
+.work-stage{flex:1;min-height:0;overflow:hidden!important;padding:0;display:flex;flex-direction:column}
+.work-frame{flex:1;width:100%;height:100%!important;min-height:0!important;border:0;background:#fff}
+#work-message{padding:0 14px;font-size:12px;margin:0}
+#work-message:not(:empty){padding:4px 14px;border-top:1px solid #ebe5d8;background:#fffdf8}

@@ -465,12 +465,17 @@
   <div id="work-modal" class="inbox-modal hidden" role="dialog" aria-modal="true" aria-labelledby="work-modal-title">
     <div class="inbox-panel work-panel">
       <div class="card-head messages-head work-head">
-        <div class="modal-heading">
-          <p class="modal-eyebrow">Trabajar</p>
-          <h2 id="work-modal-title">Obras en preparación</h2>
-          <p id="work-modal-subtitle">Partitura, voces, MIDI y vídeo de cada obra.</p>
+        <div class="work-head-left">
+          <button id="work-toggle-list" class="button button-outline button-small" type="button" aria-expanded="true" title="Mostrar u ocultar la lista de obras">☰ Obras</button>
+          <div class="work-head-titles">
+            <h2 id="work-modal-title">Obras en preparación</h2>
+            <p id="work-modal-subtitle">Partitura, voces, MIDI y vídeo de cada obra.</p>
+          </div>
         </div>
-        <button id="work-close" class="modal-x" type="button" aria-label="Cerrar">×</button>
+        <div class="work-head-actions">
+          <button id="work-fullscreen" class="button button-outline button-small" type="button" title="Pantalla completa del navegador">⛶ Pantalla completa</button>
+          <button id="work-close" class="modal-x" type="button" aria-label="Cerrar">×</button>
+        </div>
       </div>
       <div class="work-body">
         <aside id="work-list" class="work-list"></aside>
