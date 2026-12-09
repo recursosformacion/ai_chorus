@@ -831,6 +831,36 @@
     </section>
   </main>
 
+  <section id="embed-admin-entities" class="embed-admin-view hidden" aria-label="Administración de entidades">
+    <div class="embed-admin-head">
+      <div>
+        <h1 class="embed-admin-title">Entidades y agrupaciones</h1>
+        <p class="muted small">Fuente única en Chorus: cualquier cambio en datos, voces, instrumentos, cargos, roles o miembros se aplica al instante en todo el ecosistema.</p>
+      </div>
+      <div class="embed-admin-controls">
+        <input id="embed-admin-search" type="search" placeholder="Buscar por nombre o tipo…">
+        <button id="embed-admin-new-toggle" class="button button-primary button-small" type="button">+ Nueva entidad</button>
+        <button id="embed-admin-refresh" class="button button-outline button-small" type="button">Actualizar</button>
+      </div>
+    </div>
+    <form id="embed-admin-new-form" class="embed-admin-new hidden">
+      <input id="embed-admin-new-name" maxlength="160" placeholder="Nombre de la nueva entidad (p. ej. Coral Santa Cecilia)" required>
+      <select id="embed-admin-new-kind">
+        <option value="coral">Coral</option>
+        <option value="orquesta">Orquesta</option>
+        <option value="banda">Banda</option>
+        <option value="ensemble">Ensemble</option>
+        <option value="grupo">Grupo</option>
+        <option value="escuela">Escuela / Conservatorio</option>
+        <option value="iglesia">Iglesia</option>
+      </select>
+      <button class="button button-primary button-small" type="submit">Crear y gestionar</button>
+      <button id="embed-admin-new-cancel" class="button button-quiet button-small" type="button">Cancelar</button>
+    </form>
+    <p id="embed-admin-message" class="message" role="status"></p>
+    <div id="embed-admin-list" class="embed-admin-list"></div>
+  </section>
+
   <footer><span>CHORUS</span><span>Tu música, tus recursos, tu espacio.</span></footer>
 
   <div id="draft-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-draft-title">

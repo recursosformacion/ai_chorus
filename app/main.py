@@ -1807,6 +1807,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
         )
 
+    @app.middleware("http")
+    async def _embed_frame_ancestors(request: Request, call_next: Any) -> Response:
+        response = await call_next(request)
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = (
+                "frame-ancestors 'self' https://app.openmusicrepository.com "
+                "http://osap-app http://localhost:5173 http://127.0.0.1:5173 "
+                "http://localhost:8000 http://127.0.0.1:8000"
+            )
+        return response
+
     def _identity_client_of() -> IdentityClient:
         """Cliente de identidad M2M de la aplicación (osap-auth).
 

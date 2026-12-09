@@ -5556,6 +5556,126 @@ async function saveGroupData(event) {
     });
   }
   const query = new URLSearchParams(location.search);
+  const embedMode = query.get("embed");
+  if (embedMode === "admin-entities") {
+    document.body.classList.add("is-embed-admin");
+    const embedRoot = $("embed-admin-entities");
+    if (embedRoot) embedRoot.classList.remove("hidden");
+    let embedGroups = [];
+
+    const renderEmbedGroups = () => {
+      const list = $("embed-admin-list");
+      if (!list) return;
+      list.replaceChildren();
+      const needle = ($("embed-admin-search")?.value || "").trim().toLowerCase();
+      const filtered = needle
+        ? embedGroups.filter((g) => `${g.name || ""} ${g.kind || ""} ${g.type_code || ""}`.toLowerCase().includes(needle))
+        : embedGroups;
+      if (!filtered.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.textContent = needle ? "No hay entidades que coincidan con la búsqueda." : "Todavía no hay entidades en Chorus.";
+        list.append(empty);
+        return;
+      }
+      filtered.forEach((g) => {
+        const row = document.createElement("div");
+        row.className = "embed-entity-row";
+        const meta = document.createElement("div");
+        meta.className = "embed-entity-meta";
+        const title = document.createElement("div");
+        title.className = "embed-entity-name";
+        title.textContent = g.name || g.id;
+        const badges = document.createElement("div");
+        badges.className = "embed-entity-badges";
+        const kindTxt = g.kind || g.type_code || "entidad";
+        badges.textContent = `${kindTxt} · ${g.member_count ?? 0} miembros (${g.manager_count ?? 0} gestores) · ${g.section_count ?? 0} voces/secciones · ${g.role_count ?? 0} cargos/roles`;
+        meta.append(title, badges);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "button button-primary button-small";
+        btn.textContent = "Gestionar";
+        btn.addEventListener("click", () => {
+          void openGroupAdmin(g);
+        });
+        row.append(meta, btn);
+        list.append(row);
+      });
+    };
+
+    const loadEmbedGroups = async () => {
+      showMessage("embed-admin-message", "Cargando entidades…", "");
+      try {
+        embedGroups = await request("/api/v1/admin/groups");
+        showMessage("embed-admin-message", "", "");
+        renderEmbedGroups();
+      } catch (error) {
+        showMessage("embed-admin-message", error.message || "No se pudieron cargar las entidades.", "error");
+      }
+    };
+
+    $("embed-admin-search")?.addEventListener("input", renderEmbedGroups);
+    $("embed-admin-refresh")?.addEventListener("click", () => { void loadEmbedGroups(); });
+    $("embed-admin-new-toggle")?.addEventListener("click", () => {
+      $("embed-admin-new-form")?.classList.toggle("hidden");
+      $("embed-admin-new-name")?.focus();
+    });
+    $("embed-admin-new-cancel")?.addEventListener("click", () => {
+      $("embed-admin-new-form")?.classList.add("hidden");
+    });
+    $("embed-admin-new-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const name = ($("embed-admin-new-name")?.value || "").trim();
+      const kind = $("embed-admin-new-kind")?.value || "coral";
+      if (!name) return;
+      try {
+        const created = await request("/api/v1/groups", {
+          method: "POST",
+          body: JSON.stringify({ name, kind }),
+        });
+        $("embed-admin-new-name").value = "";
+        $("embed-admin-new-form")?.classList.add("hidden");
+        await loadEmbedGroups();
+        if (created && created.id) void openGroupAdmin(created);
+      } catch (error) {
+        showMessage("embed-admin-message", error.message || "No se pudo crear la entidad.", "error");
+      }
+    });
+
+    $("ga-close")?.addEventListener("click", () => { void loadEmbedGroups(); });
+    $("ga-cancel")?.addEventListener("click", () => { void loadEmbedGroups(); });
+
+    const trustedParentOrigins = new Set([
+      "https://app.openmusicrepository.com",
+      "http://osap-app",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:8000",
+      "http://127.0.0.1:8000",
+    ]);
+    let embedLoaded = false;
+    window.addEventListener("message", (event) => {
+      if (!trustedParentOrigins.has(event.origin)) return;
+      const msg = event.data;
+      if (msg && msg.type === "osap-admin-token" && typeof msg.access_token === "string" && msg.access_token) {
+        accessToken = msg.access_token;
+        if (!embedLoaded) {
+          embedLoaded = true;
+          void loadEmbedGroups();
+        }
+      }
+    });
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "chorus-embed-ready" }, "*");
+    }
+    void refreshSession().then((ok) => {
+      if (ok && !embedLoaded) {
+        embedLoaded = true;
+        void loadEmbedGroups();
+      }
+    });
+    return;
+  }
   const handoffToken = query.get("token");
   const hashToken = new URLSearchParams(location.hash.replace(/^#/, "")).get("access_token");
   if (handoffToken) {
