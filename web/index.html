@@ -389,12 +389,13 @@
       </details>
       <details class="ga-members-block" id="ga-roles-block">
         <summary id="ga-roles-summary">Cargos y roles musicales</summary>
-        <p class="muted small">Personaliza los cargos de gestión (junta/dirección) y los roles musicales disponibles en los desplegables de tu agrupación.</p>
+        <p class="muted small">Elige de la tabla estándar de OSAP y, si lo deseas, dale un nombre propio para tu entidad (internamente OSAP lo seguirá reconociendo). Pulsa ✎ en cualquier chip para renombrarlo.</p>
         <div class="ga-block">
           <span class="ga-block-title">Cargos de gestión / junta</span>
           <div id="ga-admin-roles-list" class="ga-chips"></div>
           <div class="ga-input-row">
-            <input id="ga-admin-role-input" maxlength="120" placeholder="Añadir cargo (p. ej. Presidencia, Secretaría, Archivo…)">
+            <select id="ga-admin-role-select"></select>
+            <input id="ga-admin-role-input" maxlength="120" placeholder="Nombre propio opcional (p. ej. Bibliotecari…)">
             <button id="ga-admin-role-add" class="button button-outline button-small" type="button">+ Añadir cargo</button>
           </div>
         </div>
@@ -402,7 +403,8 @@
           <span class="ga-block-title">Roles musicales</span>
           <div id="ga-musical-roles-list" class="ga-chips"></div>
           <div class="ga-input-row">
-            <input id="ga-musical-role-input" maxlength="120" placeholder="Añadir rol musical (p. ej. Solista, Pianista acompañante…)">
+            <select id="ga-musical-role-select"></select>
+            <input id="ga-musical-role-input" maxlength="120" placeholder="Nombre propio opcional (p. ej. Cap de corda…)">
             <button id="ga-musical-role-add" class="button button-outline button-small" type="button">+ Añadir rol</button>
           </div>
         </div>

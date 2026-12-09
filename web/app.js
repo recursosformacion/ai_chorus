@@ -2244,6 +2244,7 @@ async function openGroupAdmin(item) {
       }
       renderGroupSections();
       renderGroupRoles();
+      void loadRoleTemplates(groupAdminState.group?.type_code);
       renderJoinRequests();
       renderGroupMembers();
       loadSectionTemplates(item.type_code || "");
@@ -2330,6 +2331,28 @@ async function openGroupAdmin(item) {
     }
   }
 
+  async function loadRoleTemplates(typeCode) {
+    const adminSel = $("ga-admin-role-select");
+    const musicalSel = $("ga-musical-role-select");
+    if (!adminSel || !musicalSel) return;
+    try {
+      const q = typeCode ? `?type_code=${encodeURIComponent(typeCode)}` : "";
+      const items = await request(`/api/v1/catalog/role-templates${q}`);
+      const populate = (sel, scope, placeholder) => {
+        sel.replaceChildren();
+        sel.append(new Option(placeholder, ""));
+        items.filter((t) => t.scope === scope).forEach((t) => {
+          const opt = new Option(t.name, t.code);
+          opt.dataset.defaultName = t.name;
+          sel.append(opt);
+        });
+        sel.append(new Option("Otro (escribir nombre)…", "__custom__"));
+      };
+      populate(adminSel, "admin", "Elegir cargo estándar…");
+      populate(musicalSel, "musical", "Elegir rol musical estándar…");
+    } catch (_) {}
+  }
+
   function renderGroupRoles() {
     const adminList = $("ga-admin-roles-list");
     const musicalList = $("ga-musical-roles-list");
@@ -2353,7 +2376,27 @@ async function openGroupAdmin(item) {
       items.forEach((role) => {
         const chip = document.createElement("span");
         chip.className = "badge badge-muted";
+        chip.title = `Código interno: ${role.code}`;
         chip.append(role.name + " ");
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "button button-quiet button-small";
+        edit.textContent = "✎";
+        edit.title = `Renombrar «${role.name}» para tu entidad`;
+        edit.addEventListener("click", async () => {
+          const next = prompt(`Nombre visible para «${role.name}» (código interno: ${role.code}):`, role.name);
+          if (next === null || !next.trim() || next.trim() === role.name) return;
+          try {
+            await request(
+              `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/roles/${encodeURIComponent(role.id)}`,
+              { method: "PATCH", body: JSON.stringify({ name: next.trim() }) },
+            );
+            showMessage("ga-message", `Renombrado a «${next.trim()}».`, "success");
+            await openGroupAdmin(groupAdminState.group);
+          } catch (error) {
+            showMessage("ga-message", error.message, "error");
+          }
+        });
         const del = document.createElement("button");
         del.type = "button";
         del.className = "button button-quiet button-small";
@@ -2371,7 +2414,7 @@ async function openGroupAdmin(item) {
             showMessage("ga-message", error.message, "error");
           }
         });
-        chip.append(del);
+        chip.append(edit, del);
         container.append(chip);
       });
     };
@@ -2382,10 +2425,19 @@ async function openGroupAdmin(item) {
 
   async function addGroupRole(scope, inputId) {
     const input = $(inputId);
+    const sel = $(scope === "admin" ? "ga-admin-role-select" : "ga-musical-role-select");
     if (!input || !groupAdminState.group) return;
-    const name = input.value.trim();
-    if (!name) return;
-    const code = normalizePart(name).replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "custom";
+    const selCode = sel ? sel.value : "";
+    const selDefaultName = sel && sel.selectedOptions[0]?.dataset?.defaultName ? sel.selectedOptions[0].dataset.defaultName : "";
+    const customName = input.value.trim();
+    const name = customName || selDefaultName;
+    if (!name) {
+      showMessage("ga-message", "Elige una plantilla del desplegable o escribe un nombre.", "error");
+      return;
+    }
+    const code = (selCode && selCode !== "__custom__")
+      ? selCode
+      : (normalizePart(name).replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "custom");
     try {
       await request(
         `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/roles`,
@@ -2395,6 +2447,7 @@ async function openGroupAdmin(item) {
         },
       );
       input.value = "";
+      if (sel) sel.value = "";
       showMessage("ga-message", `«${name}» añadido.`, "success");
       await openGroupAdmin(groupAdminState.group);
     } catch (error) {

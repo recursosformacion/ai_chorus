@@ -4036,6 +4036,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return []
         return [dict(r) for r in rows]
 
+    @app.get("/api/v1/catalog/role-templates")
+    def list_role_templates(
+        type_code: str | None = None,
+        scope: str | None = None,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> list[dict[str, Any]]:
+        """Plantillas de cargos (admin) y roles musicales disponibles para el gestor del grupo."""
+        default_templates = [
+            {"scope": "admin", "code": "director", "name": "Dirección", "sort_order": 1},
+            {"scope": "admin", "code": "subdirector", "name": "Subdirección", "sort_order": 2},
+            {"scope": "admin", "code": "president", "name": "Presidencia", "sort_order": 3},
+            {"scope": "admin", "code": "vicepresident", "name": "Vicepresidencia", "sort_order": 4},
+            {"scope": "admin", "code": "secretary", "name": "Secretaría", "sort_order": 5},
+            {"scope": "admin", "code": "treasurer", "name": "Tesorería", "sort_order": 6},
+            {"scope": "admin", "code": "librarian", "name": "Archivo / Partituras", "sort_order": 7},
+            {"scope": "admin", "code": "coordinator", "name": "Coordinación", "sort_order": 8},
+            {"scope": "admin", "code": "vocal", "name": "Vocalía de junta", "sort_order": 9},
+            {"scope": "musical", "code": "singer", "name": "Cantante / Coralista", "sort_order": 1},
+            {"scope": "musical", "code": "section_leader", "name": "Jefe de cuerda", "sort_order": 2},
+            {"scope": "musical", "code": "soloist", "name": "Solista", "sort_order": 3},
+            {"scope": "musical", "code": "accompanist", "name": "Pianista acompañante", "sort_order": 4},
+            {"scope": "musical", "code": "instrumentalist", "name": "Instrumentista", "sort_order": 5},
+            {"scope": "musical", "code": "vocal_coach", "name": "Preparación vocal", "sort_order": 6},
+            {"scope": "musical", "code": "concertmaster", "name": "Concertino", "sort_order": 7},
+        ]
+        rows: list[dict[str, Any]] = []
+        with _connect(cfg) as conn:
+            try:
+                where = ["1=1"]
+                params: list[Any] = []
+                if type_code:
+                    where.append("type_code = ?")
+                    params.append(type_code)
+                if scope in ("admin", "musical"):
+                    where.append("scope = ?")
+                    params.append(scope)
+                db_rows = conn.execute(
+                    f"SELECT id, type_code, scope, code, name, sort_order FROM role_templates "
+                    f"WHERE {' AND '.join(where)} ORDER BY scope, sort_order, name LIMIT 300",
+                    tuple(params),
+                ).fetchall()
+                rows = [dict(r) for r in db_rows]
+            except Exception:
+                rows = []
+        if not rows:
+            rows = [r for r in default_templates if not scope or r["scope"] == scope]
+        return rows
+
     @app.get("/api/v1/groups/{group_id}/sections")
     def list_group_sections(
         group_id: str,
