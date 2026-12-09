@@ -2243,6 +2243,7 @@ async function openGroupAdmin(item) {
         $("ga-social").value = socialLinks.map((link) => link.url || link.label).filter(Boolean).join(", ");
       }
       renderGroupSections();
+      renderGroupRoles();
       renderJoinRequests();
       renderGroupMembers();
       loadSectionTemplates(item.type_code || "");
@@ -2274,6 +2275,10 @@ async function openGroupAdmin(item) {
     if (!container) return;
     container.replaceChildren();
     const sections = groupAdminState.catalog?.section || [];
+    const summary = $("ga-sections-summary");
+    if (summary) {
+      summary.textContent = `Voces, secciones e instrumentos (${sections.length})`;
+    }
     if (!sections.length) {
       const empty = document.createElement("p");
       empty.className = "muted small";
@@ -2319,6 +2324,78 @@ async function openGroupAdmin(item) {
       );
       input.value = "";
       showMessage("ga-message", `Sección «${name}» añadida.`, "success");
+      await openGroupAdmin(groupAdminState.group);
+    } catch (error) {
+      showMessage("ga-message", error.message, "error");
+    }
+  }
+
+  function renderGroupRoles() {
+    const adminList = $("ga-admin-roles-list");
+    const musicalList = $("ga-musical-roles-list");
+    if (!adminList || !musicalList) return;
+    const adminRoles = groupAdminState.catalog?.admin || [];
+    const musicalRoles = groupAdminState.catalog?.musical || [];
+    const summary = $("ga-roles-summary");
+    if (summary) {
+      summary.textContent = `Cargos y roles musicales (${adminRoles.length + musicalRoles.length})`;
+    }
+
+    const renderList = (container, items, emptyText) => {
+      container.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.textContent = emptyText;
+        container.append(empty);
+        return;
+      }
+      items.forEach((role) => {
+        const chip = document.createElement("span");
+        chip.className = "badge badge-muted";
+        chip.append(role.name + " ");
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "button button-quiet button-small";
+        del.textContent = "×";
+        del.title = `Quitar «${role.name}»`;
+        del.addEventListener("click", async () => {
+          try {
+            await request(
+              `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/roles/${encodeURIComponent(role.id)}`,
+              { method: "DELETE" },
+            );
+            showMessage("ga-message", `«${role.name}» eliminado.`, "success");
+            await openGroupAdmin(groupAdminState.group);
+          } catch (error) {
+            showMessage("ga-message", error.message, "error");
+          }
+        });
+        chip.append(del);
+        container.append(chip);
+      });
+    };
+
+    renderList(adminList, adminRoles, "Sin cargos definidos.");
+    renderList(musicalList, musicalRoles, "Sin roles musicales definidos.");
+  }
+
+  async function addGroupRole(scope, inputId) {
+    const input = $(inputId);
+    if (!input || !groupAdminState.group) return;
+    const name = input.value.trim();
+    if (!name) return;
+    const code = normalizePart(name).replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "custom";
+    try {
+      await request(
+        `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/roles`,
+        {
+          method: "POST",
+          body: JSON.stringify({ scope, code, name, active: true }),
+        },
+      );
+      input.value = "";
+      showMessage("ga-message", `«${name}» añadido.`, "success");
       await openGroupAdmin(groupAdminState.group);
     } catch (error) {
       showMessage("ga-message", error.message, "error");
@@ -4106,6 +4183,14 @@ async function saveGroupData(event) {
   $("ga-section-add")?.addEventListener("click", () => { void addGroupSection(); });
   $("ga-section-input")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); void addGroupSection(); }
+  });
+  $("ga-admin-role-add")?.addEventListener("click", () => { void addGroupRole("admin", "ga-admin-role-input"); });
+  $("ga-admin-role-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); void addGroupRole("admin", "ga-admin-role-input"); }
+  });
+  $("ga-musical-role-add")?.addEventListener("click", () => { void addGroupRole("musical", "ga-musical-role-input"); });
+  $("ga-musical-role-input")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); void addGroupRole("musical", "ga-musical-role-input"); }
   });
   $("ga-language-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {

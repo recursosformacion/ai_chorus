@@ -378,13 +378,33 @@
         </div>
       </form>
       <details class="ga-members-block" id="ga-sections-block">
-        <summary>Secciones y voces de la agrupación</summary>
-        <p class="muted small">Define las cuerdas, voces o familias de instrumentos de tu agrupación (p. ej. Soprano, Contralto, Tenor, Bajo, Metales…). Son las opciones disponibles al asignar miembros.</p>
+        <summary id="ga-sections-summary">Voces, secciones e instrumentos</summary>
+        <p class="muted small">Define las voces, cuerdas o instrumentos de tu agrupación. De aquí salen automáticamente los desplegables de miembros, materiales y mensajes.</p>
         <div id="ga-sections-list" class="ga-chips"></div>
         <div class="ga-input-row">
-          <input id="ga-section-input" list="ga-section-templates" maxlength="160" placeholder="Añadir sección o voz (p. ej. Barítono, Trompeta…)">
+          <input id="ga-section-input" list="ga-section-templates" maxlength="160" placeholder="Añadir voz, sección o instrumento (p. ej. Barítono, Piano, Trompeta…)">
           <datalist id="ga-section-templates"></datalist>
-          <button id="ga-section-add" class="button button-outline button-small" type="button">+ Añadir sección</button>
+          <button id="ga-section-add" class="button button-outline button-small" type="button">+ Añadir</button>
+        </div>
+      </details>
+      <details class="ga-members-block" id="ga-roles-block">
+        <summary id="ga-roles-summary">Cargos y roles musicales</summary>
+        <p class="muted small">Personaliza los cargos de gestión (junta/dirección) y los roles musicales disponibles en los desplegables de tu agrupación.</p>
+        <div class="ga-block">
+          <span class="ga-block-title">Cargos de gestión / junta</span>
+          <div id="ga-admin-roles-list" class="ga-chips"></div>
+          <div class="ga-input-row">
+            <input id="ga-admin-role-input" maxlength="120" placeholder="Añadir cargo (p. ej. Presidencia, Secretaría, Archivo…)">
+            <button id="ga-admin-role-add" class="button button-outline button-small" type="button">+ Añadir cargo</button>
+          </div>
+        </div>
+        <div class="ga-block">
+          <span class="ga-block-title">Roles musicales</span>
+          <div id="ga-musical-roles-list" class="ga-chips"></div>
+          <div class="ga-input-row">
+            <input id="ga-musical-role-input" maxlength="120" placeholder="Añadir rol musical (p. ej. Solista, Pianista acompañante…)">
+            <button id="ga-musical-role-add" class="button button-outline button-small" type="button">+ Añadir rol</button>
+          </div>
         </div>
       </details>
       <details class="ga-members-block" id="ga-members-block">
