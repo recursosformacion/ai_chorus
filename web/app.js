@@ -2615,11 +2615,33 @@ async function saveGroupData(event) {
   async function loadMaterialSections() {
     const groupId = $("material-group").value;
     const select = $("material-section");
+    const partInput = $("material-part");
+    const partList = $("material-part-options");
     select.replaceChildren(new Option("Todas", ""));
-    if (!groupId) return;
+    if (partList) partList.replaceChildren();
+    if (!groupId) {
+      if (partInput) partInput.disabled = false;
+      return;
+    }
     try {
       const catalog = await request(`/api/v1/groups/${encodeURIComponent(groupId)}/catalog`);
-      (catalog.section || []).forEach((item) => select.append(new Option(item.name, item.id || "")));
+      const sections = Array.isArray(catalog.section) ? catalog.section : [];
+      sections.forEach((item) => {
+        select.append(new Option(item.name, item.id || ""));
+        if (partList && item.name) {
+          const opt = document.createElement("option");
+          opt.value = item.name;
+          partList.append(opt);
+        }
+      });
+      if (partList) {
+        ["Todas", "Dirección"].forEach((fallback) => {
+          const opt = document.createElement("option");
+          opt.value = fallback;
+          partList.append(opt);
+        });
+      }
+      if (partInput) partInput.disabled = false;
     } catch (_) {
       /* sin secciones */
     }
@@ -4459,7 +4481,13 @@ async function saveGroupData(event) {
     renderAgendaCalendar();
   });
   $("material-view-button").addEventListener("click",()=>{void loadMaterialTree($("material-view-group").value);});
-  $("material-part").disabled = true;
+  $("material-section").addEventListener("change", () => {
+    const sel = $("material-section");
+    const label = sel.selectedOptions?.[0]?.textContent || "";
+    if (sel.value && label && !$("material-part").value.trim()) {
+      $("material-part").value = label;
+    }
+  });
   $("material-files").addEventListener("change",()=>{
     const first = $("material-files").files?.[0];
     if (first && !$("material-work").value) {

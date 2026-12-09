@@ -792,7 +792,7 @@
           <form id="material-form" class="mini-form hidden">
             <label>Obra<input id="material-work" maxlength="500" placeholder="Ave verum" required></label>
             <label>Versión<input id="material-version" maxlength="255" value="Original"></label>
-            <label>Parte / instrumento<input id="material-part" maxlength="255" placeholder="Soprano, Director, Todas"></label>
+            <label>Parte / instrumento<input id="material-part" list="material-part-options" maxlength="255" placeholder="Elige voz o instrumento del grupo…"><datalist id="material-part-options"></datalist></label>
             <label>Grupo<select id="material-group"><option value="">Biblioteca personal</option></select></label>
             <label>Sección del grupo<select id="material-section"><option value="">Todas</option></select></label>
             <label>Ficheros<input id="material-files" type="file" multiple required></label>
