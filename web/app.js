@@ -2390,32 +2390,109 @@ async function openGroupAdmin(item) {
   function renderGroupMembers() {
     const container = $("ga-members");
     container.replaceChildren();
-    const catalog = groupAdminState.catalog;
+    const catalog = groupAdminState.catalog || { admin: [], musical: [], section: [] };
+    const hasSections = Array.isArray(catalog.section) && catalog.section.length > 0;
+
+    // Cabecera de columnas clara para evitar confusión entre Permiso, Cargo, Rol musical y Sección
+    const header = document.createElement("div");
+    header.className = `ga-member ga-member-head${hasSections ? "" : " ga-member-nosec"}`;
+    const cols = ["Miembro"];
+    if (hasSections) cols.push("Sección / Voz");
+    cols.push("Rol musical", "Cargo", "Permiso", "Acciones");
+    cols.forEach((label) => {
+      const span = document.createElement("span");
+      span.textContent = label;
+      header.append(span);
+    });
+    container.append(header);
+
     groupAdminState.members.forEach((member) => {
+      const card = document.createElement("div");
+      card.className = "ga-member-card";
+
       const row = document.createElement("div");
-      row.className = "ga-member";
+      row.className = `ga-member${hasSections ? "" : " ga-member-nosec"}`;
+
+      // Columna 1: Nombre + puestos/voces/instrumentos adicionales como chips compactos
+      const nameCol = document.createElement("div");
+      nameCol.className = "ga-member-namecol";
       const name = document.createElement("strong");
       name.textContent = member.name || member.user_sub;
-      const voiceLabel = document.createElement("input");
-      voiceLabel.type = "text";
-      voiceLabel.maxLength = 128;
-      voiceLabel.placeholder = "Voz / instrumento";
-      voiceLabel.value = member.voice_label || "";
-      voiceLabel.setAttribute("aria-label", "Voz o instrumento del miembro");
+      nameCol.append(name);
+
+      const existingParts = Array.isArray(member.parts) ? member.parts : [];
+      const extraParts = existingParts.filter(
+        (p) => !p.is_primary && ((p.voice_label || p.voice_code || p.section_name) || "").trim(),
+      );
+      if (extraParts.length) {
+        const chips = document.createElement("div");
+        chips.className = "ga-member-chips";
+        extraParts.forEach((part) => {
+          const pill = document.createElement("span");
+          pill.className = "badge badge-muted ga-part-chip";
+          const label = part.voice_label || part.section_name || part.voice_code || "Puesto";
+          pill.append(`+${label} `);
+          const delPart = document.createElement("button");
+          delPart.type = "button";
+          delPart.className = "ga-chip-del";
+          delPart.textContent = "×";
+          delPart.title = `Quitar puesto «${label}»`;
+          delPart.addEventListener("click", async () => {
+            try {
+              await request(
+                `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/members/${encodeURIComponent(member.user_sub)}/parts/${encodeURIComponent(part.id)}`,
+                { method: "DELETE" },
+              );
+              showMessage("ga-message", "Puesto eliminado.", "success");
+              await openGroupAdmin(groupAdminState.group);
+              void loadAgenda();
+            } catch (error) {
+              showMessage("ga-message", error.message, "error");
+            }
+          });
+          pill.append(delPart);
+          chips.append(pill);
+        });
+        nameCol.append(chips);
+      }
+
+      // Sección / Voz principal (solo si la entidad trabaja con secciones)
+      let section = null;
+      if (hasSections) {
+        section = document.createElement("select");
+        section.setAttribute("aria-label", "Sección principal");
+        section.append(_options(catalog.section, member.section_id, "Sin sección"));
+      }
+
+      // Rol musical
+      const musical = document.createElement("select");
+      musical.setAttribute("aria-label", "Rol musical");
+      musical.append(_options(catalog.musical, member.musical_role_id, "Sin rol"));
+
+      // Cargo administrativo
+      const admin = document.createElement("select");
+      admin.setAttribute("aria-label", "Cargo en la entidad");
+      admin.append(_options(catalog.admin, member.admin_role_id, "Sin cargo"));
+
+      // Permiso técnico en Chorus
       const role = document.createElement("select");
+      role.setAttribute("aria-label", "Permiso en Chorus");
       role.append(new Option("Miembro", "member", false, member.role === "member"));
       role.append(new Option("Gestor", "manager", false, member.role === "manager"));
-      const admin = document.createElement("select");
-      admin.append(_options(catalog.admin, member.admin_role_id, "Miembro (sin cargo)"));
-      const musical = document.createElement("select");
-      musical.append(_options(catalog.musical, member.musical_role_id, "Rol musical"));
-      const section = document.createElement("select");
-      section.append(_options(catalog.section, member.section_id, "Sección"));
+
+      // Acciones compactas
+      const actions = document.createElement("div");
+      actions.className = "ga-member-actions";
+
       const save = document.createElement("button");
       save.type = "button";
       save.className = "button button-primary button-small";
       save.textContent = "Guardar";
       save.addEventListener("click", async () => {
+        const selectedSec = section
+          ? catalog.section.find((s) => String(s.id) === String(section.value))
+          : null;
+        const resolvedVoiceLabel = selectedSec ? selectedSec.name : (member.voice_label || "");
         try {
           await request(
             `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/members/${encodeURIComponent(member.user_sub)}`,
@@ -2423,10 +2500,10 @@ async function openGroupAdmin(item) {
               method: "PATCH",
               body: JSON.stringify({
                 role: role.value,
-                voice_label: voiceLabel.value.trim(),
+                voice_label: resolvedVoiceLabel,
                 admin_role_id: admin.value || null,
                 musical_role_id: musical.value || null,
-                section_id: section.value || null,
+                section_id: section ? (section.value || null) : null,
               }),
             },
           );
@@ -2436,6 +2513,13 @@ async function openGroupAdmin(item) {
           showMessage("ga-message", error.message, "error");
         }
       });
+
+      const toggleExtra = document.createElement("button");
+      toggleExtra.type = "button";
+      toggleExtra.className = "button button-outline button-small";
+      toggleExtra.textContent = "+ Voz/inst.";
+      toggleExtra.title = "Añadir otra voz o instrumento a este miembro (p. ej. Tenor, Trompeta…)";
+
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "button button-quiet button-small";
@@ -2452,61 +2536,50 @@ async function openGroupAdmin(item) {
           showMessage("ga-message", error.message, "error");
         }
       });
-      row.append(name, voiceLabel, role, admin, musical, section, save, remove);
-      container.append(row);
 
-      // Puestos / voces adicionales gestionados exclusivamente por el gestor del grupo
-      const partsBox = document.createElement("div");
-      partsBox.className = "ga-member-parts";
-      const existingParts = Array.isArray(member.parts) ? member.parts : [];
-      if (existingParts.length) {
-        const list = document.createElement("div");
-        list.className = "ga-member-parts-list";
-        existingParts.forEach((part) => {
-          const pill = document.createElement("span");
-          pill.className = "badge badge-muted";
-          const label = [part.voice_label || part.voice_code, part.section_name].filter(Boolean).join(" · ") || "Puesto";
-          pill.append(label + " ");
-          const delPart = document.createElement("button");
-          delPart.type = "button";
-          delPart.className = "button button-quiet button-small";
-          delPart.textContent = "×";
-          delPart.title = "Quitar este puesto";
-          delPart.addEventListener("click", async () => {
-            try {
-              await request(
-                `/api/v1/groups/${encodeURIComponent(groupAdminState.group.id)}/members/${encodeURIComponent(member.user_sub)}/parts/${encodeURIComponent(part.id)}`,
-                { method: "DELETE" },
-              );
-              showMessage("ga-message", "Puesto eliminado.", "success");
-              await openGroupAdmin(groupAdminState.group);
-              void loadAgenda();
-            } catch (error) {
-              showMessage("ga-message", error.message, "error");
-            }
-          });
-          pill.append(delPart);
-          list.append(pill);
-        });
-        partsBox.append(list);
+      actions.append(save, toggleExtra, remove);
+      if (section) {
+        row.append(nameCol, section, musical, admin, role, actions);
+      } else {
+        row.append(nameCol, musical, admin, role, actions);
       }
+      card.append(row);
+
+      // Panel desplegable bajo demanda para añadir una 2ª voz o instrumento
       const addPartRow = document.createElement("div");
       addPartRow.className = "ga-member-part-add";
+      addPartRow.hidden = true;
+      let extraSection = null;
+      if (hasSections) {
+        extraSection = document.createElement("select");
+        extraSection.append(_options(catalog.section, "", "Elegir sección…"));
+        addPartRow.append(extraSection);
+      }
       const extraVoice = document.createElement("input");
       extraVoice.type = "text";
       extraVoice.maxLength = 128;
-      extraVoice.placeholder = "Añadir otro puesto (p. ej. Tenor, Trompeta…)";
-      const extraSection = document.createElement("select");
-      extraSection.append(_options(catalog.section, "", "Sección"));
+      extraVoice.placeholder = "O escribir instrumento / voz (p. ej. Trompeta, Barítono…)";
       const addPartBtn = document.createElement("button");
       addPartBtn.type = "button";
-      addPartBtn.className = "button button-outline button-small";
-      addPartBtn.textContent = "+ Añadir puesto";
+      addPartBtn.className = "button button-primary button-small";
+      addPartBtn.textContent = "Añadir";
+      const cancelPartBtn = document.createElement("button");
+      cancelPartBtn.type = "button";
+      cancelPartBtn.className = "button button-quiet button-small";
+      cancelPartBtn.textContent = "Cancelar";
+      cancelPartBtn.addEventListener("click", () => {
+        addPartRow.hidden = true;
+      });
+      toggleExtra.addEventListener("click", () => {
+        addPartRow.hidden = !addPartRow.hidden;
+        if (!addPartRow.hidden) extraVoice.focus();
+      });
       addPartBtn.addEventListener("click", async () => {
-        const v = extraVoice.value.trim();
-        const s = extraSection.value || null;
+        const s = extraSection ? (extraSection.value || null) : null;
+        const secObj = s ? catalog.section.find((item) => String(item.id) === String(s)) : null;
+        const v = extraVoice.value.trim() || (secObj ? secObj.name : "");
         if (!v && !s) {
-          showMessage("ga-message", "Indica voz/instrumento o sección para añadir un puesto.", "error");
+          showMessage("ga-message", "Elige una sección o escribe una voz/instrumento.", "error");
           return;
         }
         try {
@@ -2521,16 +2594,16 @@ async function openGroupAdmin(item) {
               }),
             },
           );
-          showMessage("ga-message", "Puesto añadido al miembro.", "success");
+          showMessage("ga-message", "Voz/instrumento añadido al miembro.", "success");
           await openGroupAdmin(groupAdminState.group);
           void loadAgenda();
         } catch (error) {
           showMessage("ga-message", error.message, "error");
         }
       });
-      addPartRow.append(extraVoice, extraSection, addPartBtn);
-      partsBox.append(addPartRow);
-      container.append(partsBox);
+      addPartRow.append(extraVoice, addPartBtn, cancelPartBtn);
+      card.append(addPartRow);
+      container.append(card);
     });
   }
 

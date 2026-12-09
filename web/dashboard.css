@@ -512,7 +512,19 @@
 .project-row strong{font-size:13px}
 .project-row small{font-size:11px;color:var(--muted)}
 .project-row .button{flex-shrink:0}
-.ga-member{grid-template-columns:minmax(110px,1.2fr) minmax(130px,1.2fr) repeat(4,minmax(90px,1fr)) auto auto}
+.ga-member-card{border-bottom:1px solid #ece6d9;padding:6px 0}
+.ga-member{display:grid;grid-template-columns:minmax(140px,1.5fr) repeat(4,minmax(95px,1fr)) auto;gap:8px;align-items:center;padding:4px 0;border-bottom:0}
+.ga-member.ga-member-nosec{grid-template-columns:minmax(140px,1.5fr) repeat(3,minmax(95px,1fr)) auto}
+.ga-member-head{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#5c6b64;border-bottom:1px solid #d9d2c3;padding-bottom:6px;margin-bottom:2px}
+.ga-member-namecol{display:flex;flex-direction:column;gap:4px;min-width:0}
+.ga-member-chips{display:flex;flex-wrap:wrap;gap:4px}
+.ga-part-chip{display:inline-flex;align-items:center;gap:3px;font-size:11px;padding:1px 6px}
+.ga-chip-del{border:0;background:transparent;color:inherit;cursor:pointer;font-weight:700;padding:0 2px;line-height:1}
+.ga-member-actions{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.ga-member-part-add{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0 2px 12px}
+.ga-member-part-add[hidden]{display:none}
+.ga-member-part-add input,.ga-member-part-add select{font:inherit;font-size:12px;padding:5px 8px;border:1px solid #d9d2c3;border-radius:7px;background:#fff}
+.ga-member-part-add input{flex:1 1 200px}
 .ga-member input{min-width:0;width:100%;font:inherit;font-size:12px;padding:6px;border:1px solid #d9d2c3;border-radius:7px}
 .profile-modal-panel{width:min(1060px,96vw);height:auto;max-height:92vh;display:flex;flex-direction:column;overflow:hidden}
 .profile-form{padding:18px 22px 0;display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto}
