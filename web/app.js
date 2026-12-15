@@ -4697,13 +4697,182 @@ async function saveGroupData(event) {
     $("prep-work-event-wrap").classList.toggle("hidden", !isProgram);
     $("prep-work-date-wrap").classList.toggle("hidden", !isProgram);
   });
-  $("prep-work-files").addEventListener("change", (event) => {
-    const files = Array.from(event.target.files || []);
-    files.forEach((file) => {
-      const purpose = detectFileType(file);
-      prepWorkFiles.push({file, name: file.name, part_label: null, purpose});
+  function _prepAllowedFile(file) {
+    if (!file || !file.name || file.name.startsWith(".")) return false;
+    const ext = file.name.toLowerCase().split(".").pop();
+    return ["pdf", "mxl", "musicxml", "xml", "mid", "midi", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "mov", "webm", "mkv"].includes(ext);
+  }
+
+  function _prepGroupSectionNames() {
+    const activeGroupForParts = activeGroup();
+    const directoryGroupForParts = directoryState.groups.find((g) => g.id === activeGroupForParts?.id);
+    return [
+      ...(activeGroupForParts?.sections || []),
+      ...(directoryGroupForParts?.sections || []),
+    ]
+      .map((s) => (typeof s === "string" ? s : s.name))
+      .filter(Boolean);
+  }
+
+  function _matchVoiceOrInstrument(rawToken, groupSections) {
+    const norm = normalizePart(rawToken || "");
+    if (!norm || /^\d+$/.test(norm)) return null;
+    if (["todo", "todos", "todas", "tutti", "general", "completa", "completo", "coro", "all"].includes(norm)) {
+      return "Todo";
+    }
+    for (const sec of groupSections) {
+      const sn = normalizePart(sec);
+      if (sn && (norm === sn || norm.includes(sn) || sn.includes(norm))) return sec;
+    }
+    const aliases = [
+      [/^sop(rano)?s?\b|\bsop(rano)?s?$/, "Soprano"],
+      [/^mezzo(soprano)?\b|\bmezzo$/, "Mezzosoprano"],
+      [/^(contr)?alt[oa]?s?\b|\balt[oa]?s?$/, "Contralto"],
+      [/^ten(or(es)?)?\b|\bten(or(es)?)?$/, "Tenor"],
+      [/^bar[ií]ton[oa]?\b|\bbaritono$/, "Barítono"],
+      [/^(bajo|baix(os)?|bass)\b|\b(bajo|baix|bass)$/, "Bajo"],
+      [/^piano\b|\bpiano$/, "Piano"],
+      [/^(organo|orgue|organ)\b/, "Órgano"],
+      [/^viol[ií]n\s*2\b|^violin\s*ii\b/, "Violín II"],
+      [/^viol[ií]n(\s*1|\s*i)?\b/, "Violín I"],
+      [/^viola\b/, "Viola"],
+      [/^(violonchelo|violoncello|cello)\b/, "Violonchelo"],
+      [/^(contrabajo|contrabaix|double\s*bass)\b/, "Contrabajo"],
+      [/^flauta\b|^flute\b/, "Flauta"],
+      [/^oboe\b/, "Oboe"],
+      [/^clarinete?\b/, "Clarinete"],
+      [/^fagot\b|^bassoon\b/, "Fagot"],
+      [/^saxo(fon|fono)?\b/, "Saxofón"],
+      [/^trompa\b|^horn\b/, "Trompa"],
+      [/^trompeta\b|^trumpet\b/, "Trompeta"],
+      [/^tromb[oó]n\b/, "Trombón"],
+      [/^tuba\b/, "Tuba"],
+      [/^(percusion|percussio|timbales)\b/, "Percusión"],
+      [/^guitarra\b|^guitar\b/, "Guitarra"],
+    ];
+    for (const [rx, label] of aliases) {
+      if (rx.test(norm)) {
+        const matchSec = groupSections.find((s) => normalizePart(s) === normalizePart(label));
+        return matchSec || label;
+      }
+    }
+    return null;
+  }
+
+  function parsePrepFileConvention(file) {
+    const groupSections = _prepGroupSectionNames();
+    const extPurpose = detectFileType(file);
+    const stem = file.name.replace(/\.[^.]+$/, "");
+    const relPath = String(file.webkitRelativePath || "");
+    const relParts = relPath.split("/").filter(Boolean);
+    const subfolder = relParts.length >= 3 ? relParts[relParts.length - 2] : "";
+    const normStem = normalizePart(stem).replace(/[\s\-]+/g, "_");
+
+    let purpose = extPurpose;
+    let partLabel = null;
+
+    const explicit = normStem.match(/(?:^|_)(partitura|score|audio|voz|midi|video|letra|lyrics)(?:_(.+))?$/);
+    if (explicit) {
+      const kind = explicit[1];
+      const suffix = (explicit[2] || "").replace(/^_+|_+$/g, "");
+      if (kind === "letra" || kind === "lyrics") {
+        purpose = "lyrics";
+        partLabel = "Todo";
+      } else if (kind === "partitura" || kind === "score") {
+        const matched = suffix ? _matchVoiceOrInstrument(suffix.replace(/_/g, " "), groupSections) : null;
+        if (matched && matched !== "Todo") {
+          purpose = "part";
+          partLabel = matched;
+        } else if (suffix && !/^\d+$/.test(suffix) && !["tutti", "general", "completa", "completo", "coro"].includes(suffix)) {
+          purpose = "part";
+          partLabel = suffix.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        } else {
+          purpose = "score";
+          partLabel = "Todo";
+        }
+      } else if (kind === "audio" || kind === "voz") {
+        purpose = extPurpose === "video" ? "video" : "audio";
+        const matched = suffix ? _matchVoiceOrInstrument(suffix.replace(/_/g, " "), groupSections) : null;
+        if (matched) {
+          partLabel = matched;
+        } else if (suffix && !/^\d+$/.test(suffix)) {
+          partLabel = suffix.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        } else {
+          partLabel = "Todo";
+        }
+      } else if (kind === "midi") {
+        purpose = "midi";
+        partLabel = (suffix && _matchVoiceOrInstrument(suffix.replace(/_/g, " "), groupSections)) || "Todo";
+      } else if (kind === "video") {
+        purpose = "video";
+        partLabel = (suffix && _matchVoiceOrInstrument(suffix.replace(/_/g, " "), groupSections)) || "Todo";
+      }
+    } else {
+      const tokens = normStem.split("_").filter(Boolean);
+      for (let i = tokens.length - 1; i >= 0; i -= 1) {
+        const m = _matchVoiceOrInstrument(tokens[i], groupSections);
+        if (m) {
+          partLabel = m;
+          break;
+        }
+      }
+      if (!partLabel && subfolder) {
+        partLabel = _matchVoiceOrInstrument(subfolder, groupSections);
+      }
+      if (partLabel && partLabel !== "Todo" && purpose === "score") {
+        purpose = "part";
+      }
+      if (!partLabel && (purpose === "score" || purpose === "audio" || purpose === "midi" || purpose === "video")) {
+        partLabel = "Todo";
+      }
+    }
+    return { purpose, part_label: partLabel };
+  }
+
+  function addPrepWorkFileList(rawFiles, fromFolder = false) {
+    const valid = Array.from(rawFiles || []).filter(_prepAllowedFile);
+    if (!valid.length) {
+      showMessage("prep-work-message", "No se encontraron archivos compatibles en la selección.", "error");
+      return;
+    }
+    if (fromFolder && valid[0].webkitRelativePath) {
+      const folderName = valid[0].webkitRelativePath.split("/")[0] || "";
+      const cleanFolder = folderName.replace(/[_]+/g, " ").trim();
+      if (cleanFolder && !$("prep-work-title-input").value.trim()) {
+        const dashParts = cleanFolder.split(/\s+[-–—]\s+/);
+        if (dashParts.length >= 2) {
+          $("prep-work-title-input").value = dashParts[0].trim();
+          if (!$("prep-work-composer").value.trim()) {
+            $("prep-work-composer").value = dashParts.slice(1).join(" - ").trim();
+          }
+        } else {
+          $("prep-work-title-input").value = cleanFolder;
+        }
+      }
+    }
+    valid.forEach((file) => {
+      const parsed = parsePrepFileConvention(file);
+      prepWorkFiles.push({
+        file,
+        name: file.name,
+        part_label: parsed.part_label,
+        purpose: parsed.purpose,
+      });
     });
     renderPrepWorkFiles();
+    showMessage(
+      "prep-work-message",
+      `${valid.length} archivo${valid.length === 1 ? "" : "s"} clasificado${valid.length === 1 ? "" : "s"} automáticamente. Revisa y pulsa Guardar.`,
+      "success",
+    );
+  }
+
+  $("prep-work-files").addEventListener("change", (event) => {
+    addPrepWorkFileList(event.target.files, false);
+    event.target.value = "";
+  });
+  $("prep-work-folder")?.addEventListener("change", (event) => {
+    addPrepWorkFileList(event.target.files, true);
     event.target.value = "";
   });
   $("repertoire-add").addEventListener("click", openPrepWorkModal);
@@ -4917,12 +5086,16 @@ async function saveGroupData(event) {
       .filter(Boolean);
     const defaultParts = [
       "Todo",
-      "Soprano", "Alto", "Tenor", "Bajo",
+      "Soprano", "Mezzosoprano", "Contralto", "Tenor", "Barítono", "Bajo",
       "Violín I", "Violín II", "Viola", "Violonchelo", "Contrabajo",
       "Piano", "Órgano", "Flauta", "Oboe", "Clarinete", "Fagot",
-      "Trompa", "Trompeta", "Trombón", "Tuba", "Percusión", "Dirección",
+      "Saxofón", "Trompa", "Trompeta", "Trombón", "Tuba", "Percusión", "Guitarra",
     ];
-    [...new Set([...groupSections, ...prepWorkMemberParts, ...defaultParts])].forEach((label) => {
+    const allOptions = [...new Set([...groupSections, ...prepWorkMemberParts, ...defaultParts])];
+    if (file.part_label && !allOptions.includes(file.part_label)) {
+      allOptions.unshift(file.part_label);
+    }
+    allOptions.forEach((label) => {
       partSelect.append(new Option(label, label));
     });
     if (file.part_label) partSelect.value = file.part_label;

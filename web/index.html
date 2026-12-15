@@ -449,9 +449,24 @@
         <fieldset class="prep-work-files">
           <legend>Archivos de la obra</legend>
           <div id="prep-work-files-list"></div>
-          <label class="button button-outline file-button" for="prep-work-files">Añadir archivos</label>
-          <input id="prep-work-files" type="file" multiple hidden accept=".pdf,.mxl,.musicxml,.xml,.mid,.midi,.mp3,.wav,.ogg,.mp4,.mov,.webm">
-          <p class="muted small">Formatos: PDF, MusicXML/MXL, MIDI, MP3, WAV, OGG, MP4, MOV, WebM. Máx. 50 MB por archivo.</p>
+          <div class="ga-input-row" style="flex-wrap:wrap">
+            <label class="button button-primary file-button" for="prep-work-folder">📁 Seleccionar carpeta</label>
+            <input id="prep-work-folder" type="file" webkitdirectory directory multiple hidden>
+            <label class="button button-outline file-button" for="prep-work-files">Añadir archivos sueltos</label>
+            <input id="prep-work-files" type="file" multiple hidden accept=".pdf,.mxl,.musicxml,.xml,.mid,.midi,.mp3,.wav,.ogg,.m4a,.flac,.mp4,.mov,.webm">
+          </div>
+          <p class="muted small">Formatos: PDF, MusicXML/MXL, MIDI, MP3, WAV, OGG, M4A, MP4, MOV, WebM. Máx. 50 MB por archivo.</p>
+          <details class="muted small" style="margin-top:6px">
+            <summary style="cursor:pointer;font-weight:600">Convención de nombres para detección automática por carpeta</summary>
+            <ul style="margin:6px 0 0 18px;padding:0;line-height:1.5">
+              <li><strong>Carpeta:</strong> <code>Título - Compositor</code> (rellena título y autor automáticamente).</li>
+              <li><strong>Partitura general:</strong> <code>pieza_partitura.pdf</code> (o <code>_score</code> / <code>_tutti</code>).</li>
+              <li><strong>Partitura de una voz/instrumento:</strong> <code>pieza_partitura_soprano.pdf</code>, <code>pieza_partitura_piano.pdf</code>…</li>
+              <li><strong>Audios para todas las voces:</strong> <code>pieza_audio.mp3</code>, <code>pieza_audio_1.mp3</code>…</li>
+              <li><strong>Audio de una voz/instrumento:</strong> <code>pieza_audio_soprano.mp3</code>, <code>pieza_audio_contralto.wav</code>, <code>pieza_audio_tenor.mp3</code>, <code>pieza_audio_bajo.mp3</code>…</li>
+              <li><strong>Letra / MIDI / Vídeo:</strong> <code>pieza_letra.pdf</code>, <code>pieza_midi_tenor.mid</code>, <code>pieza_video.mp4</code>.</li>
+            </ul>
+          </details>
           <p class="prep-work-library"><a href="#library-section" id="prep-work-library-link" class="text-link">Abrir biblioteca <span aria-hidden="true">→</span></a></p>
         </fieldset>
         <div class="event-actions">
