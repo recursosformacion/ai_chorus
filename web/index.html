@@ -455,6 +455,10 @@
             <label class="button button-outline file-button" for="prep-work-files">Añadir archivos sueltos</label>
             <input id="prep-work-files" type="file" multiple hidden accept=".pdf,.mxl,.musicxml,.xml,.mid,.midi,.mp3,.wav,.ogg,.m4a,.flac,.mp4,.mov,.webm">
           </div>
+          <div class="ga-input-row" style="margin-top:8px;flex-wrap:wrap">
+            <input id="prep-work-drive-url" type="url" maxlength="2000" placeholder="O pega un enlace de carpeta compartida de Google Drive (https://drive.google.com/drive/folders/…)">
+            <button id="prep-work-drive-import" class="button button-outline button-small" type="button">☁ Importar Drive</button>
+          </div>
           <p class="muted small">Formatos: PDF, MusicXML/MXL, MIDI, MP3, WAV, OGG, M4A, MP4, MOV, WebM. Máx. 50 MB por archivo.</p>
           <details class="muted small" style="margin-top:6px">
             <summary style="cursor:pointer;font-weight:600">Convención de nombres para detección automática por carpeta</summary>

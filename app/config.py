@@ -40,6 +40,7 @@ class Settings:
     auth_m2m_client_secret: str = ""
     auth_m2m_scope: str = "auth:read_public_names"
     auth_m2m_audience: str = "osap-auth"
+    google_drive_api_key: str = ""
 
     @classmethod
     def load(cls, path: str | Path | None = None) -> "Settings":
@@ -51,6 +52,7 @@ class Settings:
         storage = data.get("storage", {})
         app = data.get("app", {})
         payments = data.get("payments", {})
+        google = data.get("google", {})
 
         def value(env: str, section: dict, key: str, default: str = "") -> str:
             return os.getenv(env, str(section.get(key, default))).strip()
@@ -103,6 +105,7 @@ class Settings:
             auth_m2m_client_secret=value("CHORUS_AUTH_M2M_CLIENT_SECRET", auth, "m2m_client_secret"),
             auth_m2m_scope=value("CHORUS_AUTH_M2M_SCOPE", auth, "m2m_scope", "auth:read_public_names"),
             auth_m2m_audience=value("CHORUS_AUTH_M2M_AUDIENCE", auth, "m2m_audience", "osap-auth"),
+            google_drive_api_key=value("CHORUS_GOOGLE_DRIVE_API_KEY", google, "drive_api_key"),
         )
 
     def oidc_configured(self) -> bool:

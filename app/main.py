@@ -29,6 +29,12 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import Settings
+from app.drive_import import (
+    DriveImportError,
+    extract_drive_folder_id,
+    fetch_drive_folder_files,
+    parse_folder_title_composer,
+)
 from app.db import connect as db_connect
 from app.identity import (
     IdentityClient,
@@ -7356,6 +7362,101 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not _can_view_space(conn, space["id"], user_id, profile):
                 raise HTTPException(status_code=403, detail="Access denied")
             return _list_prep_works(conn, space["id"], status, destination_type)
+
+    class DriveImportBody(BaseModel):
+        folder_url: str = Field(..., min_length=10, max_length=2000)
+        title: str | None = Field(default=None, max_length=500)
+        composer: str | None = Field(default=None, max_length=500)
+        destination_type: str = Field(default="repertoire", max_length=32)
+        event_name: str | None = Field(default=None, max_length=500)
+        event_date: str | None = Field(default=None, max_length=32)
+        notes: str | None = Field(default=None, max_length=5000)
+
+    def _import_drive_into_space(
+        space: dict[str, Any],
+        body: DriveImportBody,
+        user_id: str,
+        group_sections: list[str],
+    ) -> dict[str, Any]:
+        try:
+            folder_id = extract_drive_folder_id(body.folder_url)
+            folder_name, downloaded, skipped = fetch_drive_folder_files(
+                folder_id,
+                cfg.google_drive_api_key,
+                group_sections=group_sections,
+                max_bytes=cfg.max_upload_bytes,
+            )
+        except DriveImportError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+        inferred_title, inferred_composer = parse_folder_title_composer(folder_name)
+        pw_body = PreparationWorkBody(
+            title=(body.title or "").strip() or inferred_title,
+            composer=(body.composer or "").strip() or inferred_composer,
+            destination_type=body.destination_type or "repertoire",
+            event_name=(body.event_name or "").strip() or None,
+            event_date=(body.event_date or "").strip() or None,
+            notes=(body.notes or "").strip() or None,
+        )
+        with _connect(cfg) as conn:
+            work = _insert_prep_work(conn, space, pw_body, user_id)
+            registered: list[dict[str, Any]] = []
+            for idx, item in enumerate(downloaded):
+                dto = _register_prep_file(
+                    conn, space, work, user_id,
+                    data=item.data,
+                    original_name=item.name,
+                    mime_type=item.mime_type,
+                    purpose=item.purpose,
+                    sort_order=idx,
+                    part_label=item.part_label,
+                )
+                registered.append(dto)
+        return {
+            "work": _preparation_work_dto(work),
+            "imported_files": registered,
+            "skipped_files": skipped,
+        }
+
+    @app.post("/api/v1/groups/{group_id}/preparation-works/import-drive", status_code=201)
+    def import_group_preparation_work_from_drive(
+        group_id: str,
+        body: DriveImportBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            space = _group_space(conn, group_id)
+            if space is None:
+                raise HTTPException(status_code=404, detail="Group not found")
+            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+                raise HTTPException(status_code=403, detail="Access denied")
+            sec_rows = conn.execute(
+                "SELECT name FROM group_sections WHERE group_id = ? AND scope = 'section' AND active = 1",
+                (group_id,),
+            ).fetchall()
+            group_sections = [str(r["name"]) for r in sec_rows if r.get("name")]
+        return _import_drive_into_space(space, body, user_id, group_sections)
+
+    @app.post("/api/v1/spaces/{space_id}/preparation-works/import-drive", status_code=201)
+    def import_space_preparation_work_from_drive(
+        space_id: str,
+        body: DriveImportBody,
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        user_id = str(profile["user_id"])
+        with _connect(cfg) as conn:
+            space = _require_space(conn, space_id)
+            if not _can_manage_space_preparation(conn, space["id"], user_id, profile):
+                raise HTTPException(status_code=403, detail="Access denied")
+            group_sections: list[str] = []
+            if space.get("group_id"):
+                sec_rows = conn.execute(
+                    "SELECT name FROM group_sections WHERE group_id = ? AND scope = 'section' AND active = 1",
+                    (space["group_id"],),
+                ).fetchall()
+                group_sections = [str(r["name"]) for r in sec_rows if r.get("name")]
+        return _import_drive_into_space(space, body, user_id, group_sections)
 
     @app.post("/api/v1/groups/{group_id}/preparation-works", status_code=201)
     def create_preparation_work(
