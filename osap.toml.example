@@ -49,3 +49,7 @@ paypal_plan_yearly = ""
 root = "var/private"
 # Database URL is set via CHORUS_DATABASE_URL env var (required)
 # database_url = "mysql+pymysql://user:pass@127.0.0.1:3306/osap_chorus"
+
+[google]
+# Clave de API de Google Cloud (Google Drive API habilitada) para importar carpetas/archivos públicos de Drive.
+drive_api_key = ""

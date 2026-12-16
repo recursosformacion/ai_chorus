@@ -257,3 +257,44 @@ Los proyectos asociados a un grupo mantienen el modelo colectivo y sus permisos 
 ## 12. Proyectos privados de particulares
 
 `POST /api/v1/spaces` acepta `{"space_type":"project","name":"..." }` sin `group_id`. El propietario queda registrado en `owner_sub`; el proyecto se aísla de los grupos y admite trabajos y subidas privadas. La migración 042 sustituye la restricción anterior de ownership, con comprobación previa de las filas existentes.
+
+
+---
+
+## 9. Carga rápida por carpeta local y Google Drive (2026-12)
+
+### 9.1 Flujo del modal «Añadir obra a la preparación»
+1. **Destino:** `Repertorio` o `Programa / Concierto` (con nombre del evento y fecha prevista).
+2. **Origen del material** (pestañas excluyentes):
+   - **Desde mi ordenador (Local):**
+     - **Carpeta completa** (`webkitdirectory`): importa todos los archivos compatibles de la carpeta, deduce **Título** y **Compositor** del nombre de la carpeta (`Título - Compositor`) y clasifica automáticamente tipo y voz/instrumento.
+     - **Uno o varios ficheros sueltos**: permite ir añadiendo archivos en varias selecciones y revisar o ajustar *Voz/Instrumento* y *Tipo* antes de guardar.
+   - **Desde Google Drive:** admite pegar **un enlace de carpeta compartida** (`https://drive.google.com/drive/folders/...`) o **uno/varios enlaces de archivos individuales** (`https://drive.google.com/file/d/.../view`, uno por línea), siempre compartidos como *«Cualquier persona con el enlace»*.
+3. **Datos de la obra y observaciones:** Título (autorrellenado desde la carpeta/archivo), Compositor (opcional) y Observaciones.
+
+### 9.2 Convención de nombres para clasificación automática
+| Patrón en el nombre del archivo | Tipo (`purpose`) | Voz / Parte (`part_label`) |
+|---|---|---|
+| `pieza_partitura.pdf` (`_score`, `_tutti`) | `score` (Partitura completa) | `Todo` |
+| `pieza_partitura_soprano.pdf`, `pieza_partitura_piano.pdf` | `part` (Parte individual) | Voz o instrumento detectado |
+| `pieza_audio.mp3`, `pieza_audio_1.mp3` | `audio` | `Todo` (todas las voces) |
+| `pieza_audio_soprano.mp3`, `pieza_audio_contralto.wav`, `pieza_audio_tenor.mp3`, `pieza_audio_bajo.mp3` | `audio` | Voz o instrumento detectado |
+| `pieza_letra.pdf` (`_lyrics`) | `lyrics` | `Todo` |
+| `pieza_midi_tenor.mid` | `midi` | Voz detectada o `Todo` |
+| `pieza_video.mp4` | `video` | Voz detectada o `Todo` |
+
+También se reconocen nombres libres sin prefijo explícito (p. ej. `al_vent_baix.mp4` o subcarpetas por voz) cruzando contra las secciones de la propia agrupación y alias en español, catalán e inglés.
+
+### 9.3 Endpoints y configuración de Google Drive
+- `POST /api/v1/groups/{group_id}/preparation-works/import-drive`
+- `POST /api/v1/spaces/{space_id}/preparation-works/import-drive`
+- Requiere una única clave de API de Google Cloud del servidor (con **Google Drive API** habilitada):
+  - Variable de entorno `CHORUS_GOOGLE_DRIVE_API_KEY`, o
+  - Sección `[google]` → `drive_api_key = "..."` en `osap.toml`.
+- Seguridad: solo se aceptan URLs de `drive.google.com` (`/folders/...`, `/file/d/...`, `?id=...`), se limita a formatos multimedia permitidos, `max_upload_bytes` (50 MB/archivo) y máximo 30 archivos por importación.
+
+### 9.4 Pantalla de trabajo a pantalla completa
+La vista **Obras en preparación** (`#work-modal`) abre a `100vw × 100dvh` con:
+- Botón **`☰ Obras`** para ocultar/mostrar la lista lateral (`240px`) y dedicar todo el ancho a partituras multipágina.
+- Botón **`⛶ Pantalla completa`** (Fullscreen API del navegador).
+- Barra compacta de una fila con selector de partitura, botones directos de 1 clic por voz/audio (hasta 6 pistas) y reproductor `<audio>` integrado sobre el visor PDF al 100% de altura.
