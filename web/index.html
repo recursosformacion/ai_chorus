@@ -475,10 +475,10 @@
 
           <div id="prep-panel-drive" class="prep-source-panel hidden">
             <label class="prep-drive-label">
-              <span>Enlace de la carpeta compartida de Google Drive</span>
-              <input id="prep-work-drive-url" type="url" maxlength="2000" placeholder="https://drive.google.com/drive/folders/...">
+              <span>Enlace de carpeta o de archivos individuales de Google Drive (uno por línea)</span>
+              <textarea id="prep-work-drive-url" rows="3" maxlength="8000" placeholder="https://drive.google.com/drive/folders/...&#10;o enlaces de ficheros sueltos:&#10;https://drive.google.com/file/d/.../view"></textarea>
             </label>
-            <p class="muted small">La carpeta debe estar compartida como <strong>«Cualquier persona con el enlace»</strong>. Al guardar, Chorus descargará los archivos compatibles y los clasificará automáticamente (el título y compositor se tomarán del nombre de la carpeta si los dejas vacíos).</p>
+            <p class="muted small">Comparte la carpeta o cada archivo como <strong>«Cualquier persona con el enlace»</strong>. Puedes pegar <strong>una carpeta entera</strong> o <strong>varios archivos uno a uno</strong> (uno por línea); Chorus descargará y clasificará todos automáticamente.</p>
           </div>
 
           <details class="muted small prep-naming-details">

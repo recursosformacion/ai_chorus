@@ -724,7 +724,7 @@ body.is-embed-admin .group-admin-panel{width:100%;max-width:100%;height:100%;max
 .prep-source-panel.hidden{display:none}
 .prep-local-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 .prep-drive-label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:#26332e;margin-bottom:6px}
-.prep-drive-label input{width:100%;min-height:36px;border:1px solid #d5cebe;border-radius:8px;padding:6px 10px;font:inherit;background:#fff}
+.prep-drive-label input,.prep-drive-label textarea{width:100%;min-height:36px;border:1px solid #d5cebe;border-radius:8px;padding:6px 10px;font:inherit;background:#fff}
 .prep-naming-details{margin-top:8px}
 .prep-naming-details summary{cursor:pointer;font-weight:600}
 .prep-naming-details ul{margin:6px 0 0 18px;padding:0;line-height:1.5}

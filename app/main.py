@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings
 from app.drive_import import (
     DriveImportError,
-    extract_drive_folder_id,
+    extract_drive_ids,
     fetch_drive_folder_files,
     parse_folder_title_composer,
 )
@@ -7364,7 +7364,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _list_prep_works(conn, space["id"], status, destination_type)
 
     class DriveImportBody(BaseModel):
-        folder_url: str = Field(..., min_length=10, max_length=2000)
+        folder_url: str = Field(..., min_length=10, max_length=8000)
         title: str | None = Field(default=None, max_length=500)
         composer: str | None = Field(default=None, max_length=500)
         destination_type: str = Field(default="repertoire", max_length=32)
@@ -7379,9 +7379,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         group_sections: list[str],
     ) -> dict[str, Any]:
         try:
-            folder_id = extract_drive_folder_id(body.folder_url)
+            drive_ids = extract_drive_ids(body.folder_url)
             folder_name, downloaded, skipped = fetch_drive_folder_files(
-                folder_id,
+                drive_ids,
                 cfg.google_drive_api_key,
                 group_sections=group_sections,
                 max_bytes=cfg.max_upload_bytes,

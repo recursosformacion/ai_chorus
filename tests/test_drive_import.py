@@ -7,6 +7,7 @@ from app.drive_import import (
     DriveImportError,
     classify_prep_filename,
     extract_drive_folder_id,
+    extract_drive_ids,
     parse_folder_title_composer,
 )
 
@@ -51,3 +52,13 @@ def test_classify_prep_filename_convention() -> None:
     assert classify_prep_filename("ave_verum_letra.pdf", sections) == ("lyrics", "Todo")
     assert classify_prep_filename("ave_verum_midi_tenor.mid", sections) == ("midi", "Tenor")
     assert classify_prep_filename("al_vent_baix.mp4", sections) == ("video", "Bajo")
+
+
+def test_extract_drive_ids_supports_individual_files_and_multiple_lines() -> None:
+    f1 = "1FileScorePdfExampleId_12345"
+    f2 = "1FileAudioSopranoId_67890"
+    raw = (
+        f"https://drive.google.com/file/d/{f1}/view?usp=sharing\n"
+        f"https://drive.google.com/file/d/{f2}/view\n"
+    )
+    assert extract_drive_ids(raw) == [f1, f2]

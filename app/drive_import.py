@@ -15,7 +15,7 @@ import httpx
 
 DRIVE_API_BASE = "https://www.googleapis.com/drive/v3/files"
 _FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,120}$")
-_DRIVE_FOLDER_PATH_RE = re.compile(r"/folders/([A-Za-z0-9_-]{10,120})")
+_DRIVE_FOLDER_PATH_RE = re.compile(r"/(?:folders|file/d)/([A-Za-z0-9_-]{10,120})")
 
 ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -80,10 +80,10 @@ def _norm(text: str) -> str:
 
 
 def extract_drive_folder_id(url_or_id: str) -> str:
-    """Extrae y valida el ID de carpeta de Google Drive (bloquea URLs arbitrarias)."""
+    """Extrae y valida el ID de carpeta o archivo de Google Drive (bloquea URLs arbitrarias)."""
     raw = (url_or_id or "").strip()
     if not raw:
-        raise DriveImportError(400, "Indica el enlace de la carpeta de Google Drive.")
+        raise DriveImportError(400, "Indica al menos un enlace de carpeta o archivo de Google Drive.")
     if _FOLDER_ID_RE.fullmatch(raw):
         return raw
     parsed = urlparse(raw)
@@ -92,7 +92,7 @@ def extract_drive_folder_id(url_or_id: str) -> str:
     ):
         raise DriveImportError(
             400,
-            "El enlace debe ser una carpeta de Google Drive (https://drive.google.com/drive/folders/...).",
+            "El enlace debe ser de Google Drive (carpeta o archivo de drive.google.com).",
         )
     m = _DRIVE_FOLDER_PATH_RE.search(parsed.path or "")
     if m:
@@ -101,7 +101,20 @@ def extract_drive_folder_id(url_or_id: str) -> str:
     for candidate in qs.get("id", []):
         if _FOLDER_ID_RE.fullmatch(candidate):
             return candidate
-    raise DriveImportError(400, "No se pudo identificar el ID de carpeta en el enlace de Google Drive.")
+    raise DriveImportError(400, "No se pudo identificar el ID de carpeta o archivo en el enlace de Google Drive.")
+
+
+def extract_drive_ids(raw_input: str) -> list[str]:
+    """Extrae uno o varios IDs de carpetas/archivos de Drive (uno por línea o separados por espacios)."""
+    tokens = [tok.strip() for tok in re.split(r"[\r\n]+", raw_input or "") if tok.strip()]
+    if not tokens:
+        raise DriveImportError(400, "Indica al menos un enlace de carpeta o archivo de Google Drive.")
+    ids: list[str] = []
+    for tok in tokens:
+        did = extract_drive_folder_id(tok)
+        if did not in ids:
+            ids.append(did)
+    return ids
 
 
 def parse_folder_title_composer(folder_name: str) -> tuple[str, str | None]:
@@ -202,14 +215,14 @@ def classify_prep_filename(
 
 
 def fetch_drive_folder_files(
-    folder_id: str,
+    folder_id_or_ids: str | list[str],
     api_key: str,
     *,
     group_sections: list[str] | None = None,
     max_bytes: int = 50 * 1024 * 1024,
     max_files: int = 30,
 ) -> tuple[str, list[DriveDownloadedFile], list[str]]:
-    """Lista y descarga los archivos compatibles de una carpeta pública de Google Drive."""
+    """Lista y descarga archivos compatibles desde una carpeta o uno/varios archivos públicos de Google Drive."""
     if not api_key:
         raise DriveImportError(
             503,
@@ -217,88 +230,94 @@ def fetch_drive_folder_files(
             "(falta configurar CHORUS_GOOGLE_DRIVE_API_KEY).",
         )
 
+    ids = [folder_id_or_ids] if isinstance(folder_id_or_ids, str) else list(folder_id_or_ids)
     downloaded: list[DriveDownloadedFile] = []
     skipped: list[str] = []
+    inferred_root_name = ""
+
+    def _download_entry(client: httpx.Client, entry: dict[str, Any]) -> None:
+        if len(downloaded) >= max_files:
+            skipped.append(f"{entry.get('name', '?')} (límite de {max_files} archivos)")
+            return
+        name = str(entry.get("name") or "").strip()
+        mime = str(entry.get("mimeType") or "")
+        if not name or name.startswith(".") or mime.startswith("application/vnd.google-apps."):
+            return
+        ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
+        if ext not in ALLOWED_EXTENSIONS:
+            skipped.append(f"{name} (formato no admitido)")
+            return
+        declared_size = int(entry.get("size") or 0)
+        if declared_size > max_bytes:
+            skipped.append(f"{name} (supera el máximo de {max_bytes // (1024 * 1024)} MB)")
+            return
+        dl_resp = client.get(
+            f"{DRIVE_API_BASE}/{entry['id']}",
+            params={"alt": "media", "key": api_key, "supportsAllDrives": "true"},
+        )
+        if dl_resp.status_code != 200:
+            skipped.append(f"{name} (error al descargar: HTTP {dl_resp.status_code})")
+            return
+        raw = dl_resp.content
+        if len(raw) > max_bytes:
+            skipped.append(f"{name} (supera el tamaño máximo)")
+            return
+        purpose, part_label = classify_prep_filename(name, group_sections)
+        downloaded.append(
+            DriveDownloadedFile(
+                drive_id=str(entry["id"]),
+                name=name,
+                mime_type=mime,
+                data=raw,
+                purpose=purpose,
+                part_label=part_label,
+            )
+        )
 
     with httpx.Client(timeout=30.0, follow_redirects=True) as client:
-        # 1. Metadatos de la carpeta
-        meta_resp = client.get(
-            f"{DRIVE_API_BASE}/{folder_id}",
-            params={"fields": "id,name,mimeType", "key": api_key, "supportsAllDrives": "true"},
-        )
-        if meta_resp.status_code in (403, 404):
-            raise DriveImportError(
-                400,
-                "No se puede acceder a la carpeta de Google Drive. "
-                "Comprueba que esté compartida como «Cualquier persona con el enlace».",
+        for item_id in ids:
+            meta_resp = client.get(
+                f"{DRIVE_API_BASE}/{item_id}",
+                params={"fields": "id,name,mimeType,size", "key": api_key, "supportsAllDrives": "true"},
             )
-        if meta_resp.status_code != 200:
-            raise DriveImportError(502, f"Google Drive devolvió HTTP {meta_resp.status_code}.")
-        meta = meta_resp.json()
-        if meta.get("mimeType") != "application/vnd.google-apps.folder":
-            raise DriveImportError(400, "El enlace proporcionado no corresponde a una carpeta de Google Drive.")
-        folder_name = str(meta.get("name") or "Obra desde Drive")
-
-        # 2. Listar archivos hijos
-        list_resp = client.get(
-            DRIVE_API_BASE,
-            params={
-                "q": f"'{folder_id}' in parents and trashed = false",
-                "fields": "files(id,name,mimeType,size)",
-                "pageSize": min(100, max_files * 2),
-                "orderBy": "name",
-                "key": api_key,
-                "supportsAllDrives": "true",
-                "includeItemsFromAllDrives": "true",
-            },
-        )
-        if list_resp.status_code != 200:
-            raise DriveImportError(502, f"No se pudo listar la carpeta en Google Drive (HTTP {list_resp.status_code}).")
-        entries: list[dict[str, Any]] = list_resp.json().get("files") or []
-
-        for entry in entries:
-            if len(downloaded) >= max_files:
-                skipped.append(f"{entry.get('name', '?')} (límite de {max_files} archivos)")
-                continue
-            name = str(entry.get("name") or "").strip()
-            mime = str(entry.get("mimeType") or "")
-            if not name or name.startswith(".") or mime.startswith("application/vnd.google-apps."):
-                continue
-            ext = name.lower().rsplit(".", 1)[-1] if "." in name else ""
-            if ext not in ALLOWED_EXTENSIONS:
-                skipped.append(f"{name} (formato no admitido)")
-                continue
-            declared_size = int(entry.get("size") or 0)
-            if declared_size > max_bytes:
-                skipped.append(f"{name} (supera el máximo de {max_bytes // (1024 * 1024)} MB)")
-                continue
-
-            dl_resp = client.get(
-                f"{DRIVE_API_BASE}/{entry['id']}",
-                params={"alt": "media", "key": api_key, "supportsAllDrives": "true"},
-            )
-            if dl_resp.status_code != 200:
-                skipped.append(f"{name} (error al descargar: HTTP {dl_resp.status_code})")
-                continue
-            raw = dl_resp.content
-            if len(raw) > max_bytes:
-                skipped.append(f"{name} (supera el tamaño máximo)")
-                continue
-            purpose, part_label = classify_prep_filename(name, group_sections)
-            downloaded.append(
-                DriveDownloadedFile(
-                    drive_id=str(entry["id"]),
-                    name=name,
-                    mime_type=mime,
-                    data=raw,
-                    purpose=purpose,
-                    part_label=part_label,
+            if meta_resp.status_code in (403, 404):
+                raise DriveImportError(
+                    400,
+                    "No se puede acceder al enlace de Google Drive. "
+                    "Comprueba que esté compartido como «Cualquier persona con el enlace».",
                 )
-            )
+            if meta_resp.status_code != 200:
+                raise DriveImportError(502, f"Google Drive devolvió HTTP {meta_resp.status_code}.")
+            meta = meta_resp.json()
+            mime_type = str(meta.get("mimeType") or "")
+            if mime_type == "application/vnd.google-apps.folder":
+                if not inferred_root_name:
+                    inferred_root_name = str(meta.get("name") or "")
+                list_resp = client.get(
+                    DRIVE_API_BASE,
+                    params={
+                        "q": f"'{item_id}' in parents and trashed = false",
+                        "fields": "files(id,name,mimeType,size)",
+                        "pageSize": min(100, max_files * 2),
+                        "orderBy": "name",
+                        "key": api_key,
+                        "supportsAllDrives": "true",
+                        "includeItemsFromAllDrives": "true",
+                    },
+                )
+                if list_resp.status_code != 200:
+                    raise DriveImportError(502, f"No se pudo listar la carpeta en Google Drive (HTTP {list_resp.status_code}).")
+                for entry in list_resp.json().get("files") or []:
+                    _download_entry(client, entry)
+            else:
+                if not inferred_root_name:
+                    fname = str(meta.get("name") or "")
+                    inferred_root_name = fname.rsplit(".", 1)[0] if "." in fname else fname
+                _download_entry(client, meta)
 
     if not downloaded:
         raise DriveImportError(
             400,
-            "No se encontró ningún archivo compatible (PDF, MP3, WAV, MIDI, MP4…) en la carpeta de Google Drive.",
+            "No se encontró ningún archivo compatible (PDF, MP3, WAV, MIDI, MP4…) en los enlaces de Google Drive.",
         )
-    return folder_name, downloaded, skipped
+    return inferred_root_name or "Obra desde Drive", downloaded, skipped
