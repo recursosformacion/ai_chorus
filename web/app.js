@@ -4849,6 +4849,13 @@ async function saveGroupData(event) {
           $("prep-work-title-input").value = cleanFolder;
         }
       }
+    } else if (!fromFolder && valid[0] && !$("prep-work-title-input").value.trim()) {
+      const guessed = valid[0].name
+        .replace(/\.[^.]+$/, "")
+        .replace(/(?:[_\-\s]+)(partitura|score|audio|voz|midi|video|letra|lyrics)(?:[_\-\s]+.+)?$/i, "")
+        .replace(/[_]+/g, " ")
+        .trim();
+      if (guessed) $("prep-work-title-input").value = guessed;
     }
     valid.forEach((file) => {
       const parsed = parsePrepFileConvention(file);
@@ -4875,52 +4882,23 @@ async function saveGroupData(event) {
     addPrepWorkFileList(event.target.files, true);
     event.target.value = "";
   });
-  $("prep-work-drive-import")?.addEventListener("click", async () => {
-    const input = $("prep-work-drive-url");
-    const btn = $("prep-work-drive-import");
-    const folderUrl = (input?.value || "").trim();
-    if (!folderUrl) {
-      showMessage("prep-work-message", "Pega el enlace de una carpeta compartida de Google Drive.", "error");
-      input?.focus();
-      return;
+  let prepWorkSource = "local";
+  function setPrepWorkSource(mode) {
+    prepWorkSource = mode === "drive" ? "drive" : "local";
+    const isDrive = prepWorkSource === "drive";
+    $("prep-src-local")?.classList.toggle("active", !isDrive);
+    $("prep-src-drive")?.classList.toggle("active", isDrive);
+    $("prep-src-local")?.setAttribute("aria-selected", !isDrive ? "true" : "false");
+    $("prep-src-drive")?.setAttribute("aria-selected", isDrive ? "true" : "false");
+    $("prep-panel-local")?.classList.toggle("hidden", isDrive);
+    $("prep-panel-drive")?.classList.toggle("hidden", !isDrive);
+    const saveBtn = $("prep-work-save");
+    if (saveBtn && !prepWorkEditing) {
+      saveBtn.textContent = isDrive ? "☁ Importar desde Drive" : "Añadir obra";
     }
-    const group = activeGroup();
-    if (!activeProjectSpace && !group) return;
-    const destinationType = $("prep-work-destination").value || "repertoire";
-    const payload = {
-      folder_url: folderUrl,
-      title: $("prep-work-title-input").value.trim() || null,
-      composer: $("prep-work-composer").value.trim() || null,
-      destination_type: destinationType,
-      event_name: destinationType === "program" ? ($("prep-work-event-name").value.trim() || null) : null,
-      event_date: destinationType === "program" ? ($("prep-work-event-date").value || null) : null,
-      notes: $("prep-work-notes").value.trim() || null,
-    };
-    const path = activeProjectSpace
-      ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works/import-drive`
-      : `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works/import-drive`;
-    setBusy(btn, true, "Importando…");
-    showMessage("prep-work-message", "Conectando con Google Drive y clasificando archivos…", "");
-    try {
-      const res = await request(path, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      if (input) input.value = "";
-      const count = Array.isArray(res.imported_files) ? res.imported_files.length : 0;
-      const skipped = Array.isArray(res.skipped_files) && res.skipped_files.length
-        ? ` (omitidos: ${res.skipped_files.length})`
-        : "";
-      showMessage("prep-work-message", `Obra importada desde Drive con ${count} archivos${skipped}.`, "success");
-      closePrepWorkModal();
-      await loadPreparationWorks();
-      if (!$("work-modal").classList.contains("hidden")) await loadWorkList();
-    } catch (error) {
-      showMessage("prep-work-message", error.message || "No se pudo importar desde Google Drive.", "error");
-    } finally {
-      setBusy(btn, false);
-    }
-  });
+  }
+  $("prep-src-local")?.addEventListener("click", () => setPrepWorkSource("local"));
+  $("prep-src-drive")?.addEventListener("click", () => setPrepWorkSource("drive"));
   $("repertoire-add").addEventListener("click", openPrepWorkModal);
   $("prep-work-library-link")?.addEventListener("click", (event) => {
     event.preventDefault();
@@ -5091,6 +5069,8 @@ async function saveGroupData(event) {
     // La autorización la decide el servidor al crear el trabajo: no se bloquea
     // en el cliente (evita que un estado incompleto impida abrir el formulario).
     prepWorkFiles = [];
+    if ($("prep-work-drive-url")) $("prep-work-drive-url").value = "";
+    setPrepWorkSource("local");
     prepWorkEditing = null;
     $("prep-work-form").reset();
     $("prep-work-title").textContent = activeProjectSpace
@@ -5192,18 +5172,63 @@ async function saveGroupData(event) {
     event.preventDefault();
     const group = activeGroup();
     if (!activeProjectSpace && !group) return;
-    
+
     const title = $("prep-work-title-input").value.trim();
-    if (!title) {
-      showMessage("prep-work-message", "El título es obligatorio.", "error");
-      return;
-    }
-    
     const composer = $("prep-work-composer").value.trim() || null;
     const destination_type = $("prep-work-destination").value;
     const event_name = destination_type === "program" ? $("prep-work-event-name").value.trim() || null : null;
     const event_date = destination_type === "program" ? $("prep-work-event-date").value || null : null;
     const notes = $("prep-work-notes").value.trim() || null;
+
+    if (!prepWorkEditing && prepWorkSource === "drive") {
+      const folderUrl = ($("prep-work-drive-url")?.value || "").trim();
+      if (!folderUrl) {
+        showMessage("prep-work-message", "Pega el enlace de una carpeta compartida de Google Drive.", "error");
+        $("prep-work-drive-url")?.focus();
+        return;
+      }
+      const btn = $("prep-work-save");
+      setBusy(btn, true, "Importando de Drive…");
+      showMessage("prep-work-message", "Conectando con Google Drive y clasificando archivos…", "");
+      try {
+        const importPath = activeProjectSpace
+          ? `/api/v1/spaces/${encodeURIComponent(activeProjectSpace.id)}/preparation-works/import-drive`
+          : `/api/v1/groups/${encodeURIComponent(group.id)}/preparation-works/import-drive`;
+        const res = await request(importPath, {
+          method: "POST",
+          body: JSON.stringify({
+            folder_url: folderUrl,
+            title: title || null,
+            composer,
+            destination_type,
+            event_name,
+            event_date,
+            notes,
+          }),
+        });
+        const count = Array.isArray(res.imported_files) ? res.imported_files.length : 0;
+        const skipped = Array.isArray(res.skipped_files) && res.skipped_files.length
+          ? ` (omitidos: ${res.skipped_files.length})`
+          : "";
+        showMessage("prep-work-message", `Obra importada desde Drive con ${count} archivos${skipped}.`, "success");
+        closePrepWorkModal();
+        await loadPreparationWorks();
+        if (!$("work-modal").classList.contains("hidden")) await loadWorkList();
+      } catch (error) {
+        showMessage("prep-work-message", error.message || "No se pudo importar desde Google Drive.", "error");
+      } finally {
+        setBusy(btn, false);
+      }
+      return;
+    }
+
+    if (!title) {
+      showMessage("prep-work-message", "Indica el título de la obra o selecciona una carpeta.", "error");
+      $("prep-work-title-input")?.focus();
+      return;
+    }
+    
+
     
     const entries = $("prep-work-files-list").querySelectorAll(".prep-work-file-entry");
     const filesMetadata = [];

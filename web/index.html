@@ -20,10 +20,10 @@
   <meta name="twitter:image" content="https://chorus.openmusicrepository.com/android-chrome-192x192.png">
   <meta name="description" content="Chorus — tu espacio de trabajo para corales y agrupaciones: partituras, audios por voz, agenda de ensayos y comunicados.">
   <title>Chorus · Tu espacio musical</title>
-  <link rel="stylesheet" href="/styles.css?v=0.16.13">
-  <link rel="stylesheet" href="/cover.css?v=0.16.13">
-  <link rel="stylesheet" href="/dashboard.css?v=0.16.13">
-  <script src="/app.js?v=0.16.13" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=0.16.14">
+  <link rel="stylesheet" href="/cover.css?v=0.16.14">
+  <link rel="stylesheet" href="/dashboard.css?v=0.16.14">
+  <script src="/app.js?v=0.16.14" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -435,50 +435,76 @@
         <button id="prep-work-close" class="modal-x" type="button" aria-label="Cerrar">×</button>
       </div>
       <form id="prep-work-form" class="prep-work-form">
-        <div class="prep-work-fields">
-          <label>Título de la obra<input id="prep-work-title-input" type="text" maxlength="500" placeholder="Ave verum corpus" required></label>
-          <label>Compositor / Autor<input id="prep-work-composer" type="text" maxlength="500" placeholder="W. A. Mozart"></label>
-          <label>Destino<select id="prep-work-destination" required>
-            <option value="repertoire">Repertorio</option>
-            <option value="program">Programa / Concierto</option>
-          </select></label>
-          <label id="prep-work-event-wrap" class="hidden">
-            <span>Evento</span>
-            <input id="prep-work-event-name" type="text" maxlength="500" placeholder="Concierto de Navidad, Auditorio Municipal...">
-          </label>
-          <label id="prep-work-date-wrap" class="hidden">
-            <span>Fecha prevista</span>
-            <input id="prep-work-event-date" type="date">
-          </label>
-          <label>Observaciones<textarea id="prep-work-notes" rows="3" maxlength="5000" placeholder="Notas internas, indicaciones de ensayo..."></textarea></label>
-        </div>
-        <fieldset class="prep-work-files">
-          <legend>Archivos de la obra</legend>
-          <div id="prep-work-files-list"></div>
-          <div class="ga-input-row" style="flex-wrap:wrap">
-            <label class="button button-primary file-button" for="prep-work-folder">📁 Seleccionar carpeta</label>
-            <input id="prep-work-folder" type="file" webkitdirectory directory multiple hidden>
-            <label class="button button-outline file-button" for="prep-work-files">Añadir archivos sueltos</label>
-            <input id="prep-work-files" type="file" multiple hidden accept=".pdf,.mxl,.musicxml,.xml,.mid,.midi,.mp3,.wav,.ogg,.m4a,.flac,.mp4,.mov,.webm">
+        <!-- 1. Destino -->
+        <fieldset class="prep-step">
+          <legend>1. Destino</legend>
+          <div class="prep-work-fields">
+            <label>Destino<select id="prep-work-destination" required>
+              <option value="repertoire">Repertorio</option>
+              <option value="program">Programa / Concierto</option>
+            </select></label>
+            <label id="prep-work-event-wrap" class="hidden">
+              <span>Evento</span>
+              <input id="prep-work-event-name" type="text" maxlength="500" placeholder="Concierto de Navidad, Auditorio Municipal...">
+            </label>
+            <label id="prep-work-date-wrap" class="hidden">
+              <span>Fecha prevista</span>
+              <input id="prep-work-event-date" type="date">
+            </label>
           </div>
-          <div class="ga-input-row" style="margin-top:8px;flex-wrap:wrap">
-            <input id="prep-work-drive-url" type="url" maxlength="2000" placeholder="O pega un enlace de carpeta compartida de Google Drive (https://drive.google.com/drive/folders/…)">
-            <button id="prep-work-drive-import" class="button button-outline button-small" type="button">☁ Importar Drive</button>
+        </fieldset>
+
+        <!-- 2. Origen del material: Local o Google Drive -->
+        <fieldset class="prep-step prep-work-files">
+          <legend>2. Origen del material</legend>
+          <div class="prep-source-tabs" role="tablist" aria-label="Origen de los archivos">
+            <button id="prep-src-local" type="button" class="prep-source-tab active" role="tab" aria-selected="true">💻 Desde mi ordenador (Local)</button>
+            <button id="prep-src-drive" type="button" class="prep-source-tab" role="tab" aria-selected="false">☁ Desde Google Drive</button>
           </div>
-          <p class="muted small">Formatos: PDF, MusicXML/MXL, MIDI, MP3, WAV, OGG, M4A, MP4, MOV, WebM. Máx. 50 MB por archivo.</p>
-          <details class="muted small" style="margin-top:6px">
-            <summary style="cursor:pointer;font-weight:600">Convención de nombres para detección automática por carpeta</summary>
-            <ul style="margin:6px 0 0 18px;padding:0;line-height:1.5">
-              <li><strong>Carpeta:</strong> <code>Título - Compositor</code> (rellena título y autor automáticamente).</li>
-              <li><strong>Partitura general:</strong> <code>pieza_partitura.pdf</code> (o <code>_score</code> / <code>_tutti</code>).</li>
-              <li><strong>Partitura de una voz/instrumento:</strong> <code>pieza_partitura_soprano.pdf</code>, <code>pieza_partitura_piano.pdf</code>…</li>
-              <li><strong>Audios para todas las voces:</strong> <code>pieza_audio.mp3</code>, <code>pieza_audio_1.mp3</code>…</li>
-              <li><strong>Audio de una voz/instrumento:</strong> <code>pieza_audio_soprano.mp3</code>, <code>pieza_audio_contralto.wav</code>, <code>pieza_audio_tenor.mp3</code>, <code>pieza_audio_bajo.mp3</code>…</li>
-              <li><strong>Letra / MIDI / Vídeo:</strong> <code>pieza_letra.pdf</code>, <code>pieza_midi_tenor.mid</code>, <code>pieza_video.mp4</code>.</li>
+
+          <div id="prep-panel-local" class="prep-source-panel">
+            <div class="prep-local-actions">
+              <label class="button button-primary file-button" for="prep-work-folder">📁 Carpeta completa</label>
+              <input id="prep-work-folder" type="file" webkitdirectory directory multiple hidden>
+              <label class="button button-outline file-button" for="prep-work-files">📄 Añadir uno o varios ficheros</label>
+              <input id="prep-work-files" type="file" multiple hidden accept=".pdf,.mxl,.musicxml,.xml,.mid,.midi,.mp3,.wav,.ogg,.m4a,.flac,.mp4,.mov,.webm">
+            </div>
+            <p class="muted small">Si eliges una <strong>carpeta</strong>, se cargan todos sus archivos y se deducen título, compositor y voces. Si eliges <strong>ficheros sueltos</strong>, puedes ir añadiendo varios e indicar qué es cada uno.</p>
+            <div id="prep-work-files-list"></div>
+          </div>
+
+          <div id="prep-panel-drive" class="prep-source-panel hidden">
+            <label class="prep-drive-label">
+              <span>Enlace de la carpeta compartida de Google Drive</span>
+              <input id="prep-work-drive-url" type="url" maxlength="2000" placeholder="https://drive.google.com/drive/folders/...">
+            </label>
+            <p class="muted small">La carpeta debe estar compartida como <strong>«Cualquier persona con el enlace»</strong>. Al guardar, Chorus descargará los archivos compatibles y los clasificará automáticamente (el título y compositor se tomarán del nombre de la carpeta si los dejas vacíos).</p>
+          </div>
+
+          <details class="muted small prep-naming-details">
+            <summary>Convención de nombres para detección automática (carpetas y Drive)</summary>
+            <ul>
+              <li><strong>Carpeta:</strong> <code>Título - Compositor</code></li>
+              <li><strong>Partitura general:</strong> <code>pieza_partitura.pdf</code> (o <code>_score</code> / <code>_tutti</code>)</li>
+              <li><strong>Partitura de voz / instrumento:</strong> <code>pieza_partitura_soprano.pdf</code>, <code>pieza_partitura_piano.pdf</code>…</li>
+              <li><strong>Audio general (todas las voces):</strong> <code>pieza_audio.mp3</code>, <code>pieza_audio_1.mp3</code>…</li>
+              <li><strong>Audio por voz / instrumento:</strong> <code>pieza_audio_soprano.mp3</code>, <code>pieza_audio_contralto.wav</code>, <code>pieza_audio_tenor.mp3</code>, <code>pieza_audio_bajo.mp3</code>…</li>
+              <li><strong>Letra / MIDI / Vídeo:</strong> <code>pieza_letra.pdf</code>, <code>pieza_midi_tenor.mid</code>, <code>pieza_video.mp4</code></li>
             </ul>
           </details>
           <p class="prep-work-library"><a href="#library-section" id="prep-work-library-link" class="text-link">Abrir biblioteca <span aria-hidden="true">→</span></a></p>
         </fieldset>
+
+        <!-- 3. Datos de la obra y observaciones -->
+        <fieldset class="prep-step">
+          <legend>3. Datos de la obra y observaciones</legend>
+          <div class="prep-work-fields">
+            <label>Título de la obra <small class="muted">(se rellena automáticamente al elegir carpeta)</small><input id="prep-work-title-input" type="text" maxlength="500" placeholder="Ave verum corpus"></label>
+            <label>Compositor / Autor <small class="muted">(opcional)</small><input id="prep-work-composer" type="text" maxlength="500" placeholder="W. A. Mozart"></label>
+            <label>Observaciones<textarea id="prep-work-notes" rows="2" maxlength="5000" placeholder="Notas internas, indicaciones de ensayo..."></textarea></label>
+          </div>
+        </fieldset>
+
         <div class="event-actions">
           <button id="prep-work-cancel" class="button button-quiet" type="button">Cancelar</button>
           <button id="prep-work-save" class="button button-primary" type="submit">Añadir obra</button>
