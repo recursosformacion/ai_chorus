@@ -56,31 +56,36 @@ def install_fake_auth(monkeypatch, profiles, auth_base_url="https://auth.test"):
     monkeypatch.setattr("app.main.httpx.Client", FakeAuthClient)
 
 
-def _profile(user_id: str, *, representative: bool = False):
+def _profile(user_id: str, *, representative: bool = False, entity_id: str | None = "entity-1"):
+    memberships = (
+        [
+            {
+                "entity_id": entity_id,
+                "entity_name": "Coral Aurora" if entity_id == "entity-1" else "Otro Coro",
+                "entity_kind": "coral",
+                "status": "approved",
+                "is_representative": representative,
+            }
+        ]
+        if entity_id
+        else []
+    )
     return {
         "user_id": user_id,
         "roles": ["user"],
         "email_verified": True,
         "status": "active",
         "onboarding": {"required": False},
-        "memberships": [
-            {
-                "entity_id": "entity-1",
-                "entity_name": "Coral Aurora",
-                "entity_kind": "coral",
-                "status": "approved",
-                "is_representative": representative,
-            }
-        ],
+        "memberships": memberships,
     }
 
 
 @pytest.mark.integration
 def test_create_group_event_and_rsvp(integration_settings, monkeypatch):
     profiles = {
-        "token-rep": _profile("rep-1", representative=True),
-        "token-other": _profile("other-1"),
-        "token-third": _profile("third-1"),
+        "token-rep": _profile("rep-1", representative=True, entity_id="entity-1"),
+        "token-other": _profile("other-1", entity_id=None),
+        "token-third": _profile("third-1", entity_id="entity-other"),
     }
     settings = replace(integration_settings, auth_base_url="https://auth.test")
     install_fake_auth(monkeypatch, profiles, settings.auth_base_url)
