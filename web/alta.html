@@ -149,6 +149,24 @@
 
   <script src="/alta.js?v=0.7.1"></script>
   <script src="/payments.js?v=0.16.12" defer></script>
+  <script>
+  (function () {
+    var host = (location.hostname || "").toLowerCase();
+    var url = host.endsWith("openmusicrepository.com")
+      ? "https://app.openmusicrepository.com/api/v1/analytics/visit"
+      : "http://osap-app/api/v1/analytics/visit";
+    var body = JSON.stringify({
+      site: "chorus",
+      path: location.pathname || "/alta.html",
+      referrer: document.referrer || "",
+      lang: navigator.language || "",
+      screen_w: window.screen ? window.screen.width : window.innerWidth
+    });
+    try {
+      if (navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }));
+    } catch (e) {}
+  })();
+  </script>
 </body>
 </html>
 
