@@ -360,7 +360,7 @@
     }
     if (name) studioParams.set("chorus_name", name);
     const studioHref = `${studioOrigin}/convertir-pdf${studioParams.toString() ? `?${studioParams.toString()}` : ""}`;
-    for (const id of ["nav-studio-link", "repertoire-studio"]) {
+    for (const id of ["nav-studio-link", "repertoire-studio", "library-studio-link"]) {
       const link = $(id);
       if (link) link.href = studioHref;
     }
@@ -3875,7 +3875,7 @@ async function saveGroupData(event) {
     finally{setBusy(button,false);}
   });
   $("search-form").addEventListener("submit",(event)=>{event.preventDefault();searchCatalog($("search-query").value.trim(),event.submitter);});
-  $("dash-search-form").addEventListener("submit",(event)=>{
+  $("dash-search-form")?.addEventListener("submit",(event)=>{
     event.preventDefault();
     const query=$("dash-query").value.trim();
     if(!query){$("dash-query").focus();return;}

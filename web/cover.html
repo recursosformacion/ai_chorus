@@ -8,15 +8,15 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="192x192" href="/android-chrome-192x192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-  <meta name="description" content="Presentación y demostración interactiva de Chorus: el espacio gratuito de gestión para corales y agrupaciones musicales de OpenMusicRepository (agenda de ensayos, repertorio, audios por cuerda, editor MuseEncore y comunicados).">
+  <meta name="description" content="Guía de uso y demostración interactiva de Chorus: el espacio gratuito para corales y agrupaciones de OpenMusicRepository (agenda de ensayos, repertorio, Estudio OMR de PDF a MusicXML, arreglos SATB, vídeos MP4 por cuerda, biblioteca y comunicados).">
   <meta property="og:site_name" content="Chorus · OpenMusicRepository">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://chorus.openmusicrepository.com/cover.html">
-  <meta property="og:title" content="Presentación de Chorus · Gestión gratuita para corales y agrupaciones">
-  <meta property="og:description" content="Descubre cómo funciona Chorus: agenda de ensayos con confirmación de asistencia, repertorio, partituras y audios por cuerda, editor MuseEncore y comunicados.">
+  <meta property="og:title" content="Guía de uso y demo interactiva · Chorus · OpenMusicRepository">
+  <meta property="og:description" content="Descubre cómo funciona Chorus paso a paso: agenda de ensayos, repertorio, Estudio OMR (PDF a MusicXML, arreglos corales y vídeos MP4 por cuerda), biblioteca unificada y comunicados.">
   <meta property="og:image" content="https://chorus.openmusicrepository.com/android-chrome-192x192.png">
   <meta name="twitter:card" content="summary_large_image">
-  <title>Presentación y demo · Chorus · OpenMusicRepository</title>
+  <title>Guía de uso y demo interactiva · Chorus · OpenMusicRepository</title>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -38,19 +38,14 @@
   <header class="cover-topbar">
     <a class="brand" href="/" aria-label="Chorus inicio"><span class="brand-mark">C</span><span>chorus</span></a>
     <nav class="cover-nav" aria-label="Secciones de Chorus">
-      <a class="active" href="#inicio">Inicio</a>
-      <a href="#agenda">Agenda</a>
-      <a href="#repertorio">Repertorio</a>
-      <a href="#comunicados">Comunicados</a>
-      <a href="#grupo">Mi grupo</a>
+      <a class="active" href="#inicio">Mi coro</a>
+      <a href="#biblioteca">Biblioteca</a>
+      <a href="#estudio-omr">Estudio OMR</a>
+      <a href="#manual">Manual de uso</a>
     </nav>
     <div class="cover-user">
-      <button class="icon-button" id="notifications-button" type="button" aria-label="Notificaciones" aria-expanded="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-        <span class="notification-dot" aria-hidden="true"></span>
-      </button>
-      <span class="avatar avatar-small" aria-hidden="true">MR</span>
-      <div class="cover-user-name"><strong>Marta Ruiz</strong><span>Soprano 2</span></div>
+      <span class="badge badge-gold" title="Pantalla interactiva de ejemplo sin cambios reales">Demo · solo lectura</span>
+      <a class="button button-primary button-small" href="/">Entrar</a>
     </div>
   </header>
 
@@ -190,6 +185,39 @@
           <div class="progress-track"><span style="width:75%"></span></div>
           <span class="muted">6 de 8 obras listas</span>
         </div>
+        <details style="margin-top:0.85rem;border-top:1px solid rgba(36,59,53,0.12);padding-top:0.65rem;">
+          <summary style="cursor:pointer;font-weight:600;font-size:0.85rem;">¿Cómo se usa Repertorio?</summary>
+          <p class="muted" style="margin:0.4rem 0 0;font-size:0.85rem;">El director añade obras, adjunta PDFs, MusicXML, audios y vídeos MP4 por cuerda, y elige si cada obra está <strong>En preparación</strong> (solo visible para dirección) o <strong>Publicada</strong> (visible para todo el coro).</p>
+        </details>
+      </article>
+
+      <article class="card" id="estudio-omr" style="grid-column:1 / -1;border:1px solid rgba(36,59,53,0.22);background:linear-gradient(135deg,#f3f8f6 0%,#ffffff 100%);">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">✨ ESTUDIO OMR INTEGRADO</p>
+            <h2>De PDF a MusicXML editable, arreglos SATB y vídeos MP4 de ensayo</h2>
+          </div>
+          <a class="button button-primary button-small" href="https://app.openmusicrepository.com/convertir-pdf" target="_blank" rel="noopener">Probar Estudio OMR ↗</a>
+        </div>
+        <p class="muted">Desde la barra superior o desde Repertorio, el director abre el <strong>Estudio OMR</strong> conectado a su coral para trabajar cualquier partitura y devolverla al coro en un clic:</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0.75rem;margin-top:0.85rem;">
+          <div style="background:#fff;border:1px solid rgba(36,59,53,0.12);border-radius:10px;padding:0.8rem;">
+            <strong>1. PDF → MusicXML + Diff visual</strong>
+            <p class="muted" style="margin:0.3rem 0 0;font-size:0.85rem;">Reconocimiento óptico con mapa de confianza por compás, corrección visual y edición directa en MuseEncore.</p>
+          </div>
+          <div style="background:#fff;border:1px solid rgba(36,59,53,0.12);border-radius:10px;padding:0.8rem;">
+            <strong>2. Taller creativo (2–6 voces)</strong>
+            <p class="muted" style="margin:0.3rem 0 0;font-size:0.85rem;">Genera propuestas de arreglos corales (bloque limpio, antifonal, melodía rotatoria, contramelodía u ostinato) y transpone tonalidades.</p>
+          </div>
+          <div style="background:#fff;border:1px solid rgba(36,59,53,0.12);border-radius:10px;padding:0.8rem;">
+            <strong>3. Pistas MP3 y vídeos MP4 por voz</strong>
+            <p class="muted" style="margin:0.3rem 0 0;font-size:0.85rem;">Genera audio Tutti, voz destacada o solo, y vídeos MP4 sincronizados con cursor y letra para que cada coralista ensaye desde el móvil.</p>
+          </div>
+          <div style="background:#fff;border:1px solid rgba(36,59,53,0.12);border-radius:10px;padding:0.8rem;">
+            <strong>4. Publicar en tu coro</strong>
+            <p class="muted" style="margin:0.3rem 0 0;font-size:0.85rem;">Con el botón <em>Publicar en mi coro</em>, el director sube el MusicXML, el PDF y el audio a Chorus eligiendo si queda en borrador o visible para todo el grupo.</p>
+          </div>
+        </div>
       </article>
 
       <article class="card announcements-card" id="comunicados">
@@ -252,25 +280,30 @@
         <button class="button button-outline button-small" type="button" id="notify-manager">Avisar al responsable</button>
       </article>
 
-      <article class="card library-card">
+      <article class="card library-card" id="biblioteca">
         <div class="card-head">
-          <div><p class="eyebrow">BIBLIOTECA</p><h2>Tu música, a mano</h2></div>
+          <div><p class="eyebrow">PARTITURAS Y BIBLIOTECA</p><h2>Tu biblioteca y archivos del coro</h2></div>
           <span class="muted">12 obras · 3 borradores</span>
         </div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.85rem;">
+          <a class="button button-primary button-small" href="https://app.openmusicrepository.com/convertir-pdf" target="_blank" rel="noopener">✨ Estudio OMR ↗</a>
+          <a class="button button-outline button-small" href="/">⌕ Buscar en catálogo OSAP</a>
+          <a class="button button-quiet button-small" href="/">＋ Nueva partitura</a>
+        </div>
         <form class="cover-search" id="cover-search" role="search">
-          <label class="sr-only" for="cover-query">Buscar en OSAP</label>
-          <input id="cover-query" type="search" placeholder="Busca una obra, compositor o catálogo…">
+          <label class="sr-only" for="cover-query">Buscar en mi biblioteca</label>
+          <input id="cover-query" type="search" placeholder="Busca en tu biblioteca o en el catálogo OSAP…">
           <button class="button button-primary" type="submit">Buscar</button>
         </form>
         <ul class="library-recents">
-          <li><span class="mini-cover" aria-hidden="true">♫</span><div><strong>Ave verum corpus</strong><span class="muted">Mozart · MusicXML · listo</span></div><a href="#" class="text-link">Abrir</a></li>
-          <li><span class="mini-cover mini-cover-gold" aria-hidden="true">♫</span><div><strong>O magnum mysterium</strong><span class="muted">Victoria · borrador · en edición</span></div><a href="#" class="text-link">Seguir</a></li>
-          <li><span class="mini-cover" aria-hidden="true">♫</span><div><strong>Cantique de Jean Racine</strong><span class="muted">Fauré · PDF · guardado</span></div><a href="#" class="text-link">Abrir</a></li>
+          <li><span class="mini-cover" aria-hidden="true">♫</span><div><strong>Ave verum corpus</strong><span class="muted">Mozart · MusicXML + MP4 por voz · publicado al coro</span></div><a href="#manual" class="text-link">Ver guía</a></li>
+          <li><span class="mini-cover mini-cover-gold" aria-hidden="true">♫</span><div><strong>Cançó a la Verge</strong><span class="muted">Pau Casals · arreglo SATB · solo dirección</span></div><a href="#manual" class="text-link">Ver guía</a></li>
+          <li><span class="mini-cover" aria-hidden="true">♫</span><div><strong>Cantique de Jean Racine</strong><span class="muted">Fauré · PDF + pistas MP3 · publicado</span></div><a href="#manual" class="text-link">Ver guía</a></li>
         </ul>
-        <div class="card-actions">
-          <a class="button button-outline" href="/">Abrir biblioteca</a>
-          <a class="button button-quiet" href="/">Nuevo borrador</a>
-        </div>
+        <details style="margin-top:0.75rem;border-top:1px solid rgba(36,59,53,0.12);padding-top:0.65rem;">
+          <summary style="cursor:pointer;font-weight:600;font-size:0.85rem;">¿Cómo se organiza la Biblioteca?</summary>
+          <p class="muted" style="margin:0.4rem 0 0;font-size:0.85rem;">Unifica en un solo lugar tus obras propias, referencias del catálogo OSAP y los archivos subidos por obra, versión y voz. Desde aquí decides qué pasa al repertorio del grupo.</p>
+        </details>
       </article>
 
       <article class="card attendance-card">
@@ -296,7 +329,17 @@
       </div>
     </section>
 
-    <section class="cover-grid" aria-label="Qué ofrece Chorus a tu coral o agrupación" style="margin-top:1.5rem;">
+    <section class="cover-grid" id="manual" aria-label="Manual rápido de uso de Chorus" style="margin-top:1.5rem;">
+      <article class="card" style="grid-column:1 / -1;">
+        <p class="eyebrow">MANUAL RÁPIDO EN 4 PASOS</p>
+        <h2>Cómo poner en marcha tu coral en Chorus</h2>
+        <ol style="display:grid;gap:0.65rem;margin:0.75rem 0 0;padding-left:1.25rem;">
+          <li><strong>Da de alta tu agrupación:</strong> rellena <a class="text-link" href="/alta.html">Solicitar alta gratuita</a> y recibe acceso de dirección para configurar cuerdas (Soprano, Contralto, Tenor, Bajo u otras).</li>
+          <li><strong>Invita a tus coralistas:</strong> cada miembro entra con su propia cuenta personal OSAP (sin contraseñas compartidas de grupo) y marca su voz o instrumento.</li>
+          <li><strong>Prepara las partituras en el Estudio OMR:</strong> sube un PDF o MusicXML, corrige o crea arreglos y pistas/vídeos MP4 de ensayo, y pulsa <em>Publicar en mi coro</em> (en borrador o ya visible para todos).</li>
+          <li><strong>Convoca ensayos y envía avisos:</strong> crea citas en la Agenda (únicas o semanales), recibe confirmaciones de asistencia y publica comunicados en el tablón.</li>
+        </ol>
+      </article>
       <article class="card">
         <p class="eyebrow">PARA DIRECTORES Y GESTORES</p>
         <h2>Todo el repertorio y los ensayos sin dispersión</h2>

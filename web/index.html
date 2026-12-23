@@ -23,7 +23,7 @@
   <link rel="stylesheet" href="/styles.css?v=0.16.14">
   <link rel="stylesheet" href="/cover.css?v=0.16.14">
   <link rel="stylesheet" href="/dashboard.css?v=0.16.14">
-  <script src="/app.js?v=0.16.15" defer></script>
+  <script src="/app.js?v=0.16.16" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -32,12 +32,10 @@
       <button id="active-group-button" class="button button-quiet button-small hidden work-switch" type="button" aria-label="Cambiar trabajo activo">Mi Trabajo</button>
     </div>
     <nav id="app-nav" class="app-nav hidden" aria-label="Secciones">
-      <a href="#dashboard">Inicio</a>
-      <a href="#dashboard-agenda">Agenda</a>
-      <a href="#dashboard-repertorio">Repertorio</a>
-      <a id="nav-studio-link" href="https://app.openmusicrepository.com/convertir-pdf" target="_blank" rel="noopener">Estudio OMR ↗</a>
+      <a href="#dashboard">Mi coro</a>
       <a href="#library-section">Biblioteca</a>
-      <a href="/alta.html">Solicitar alta</a>
+      <a id="nav-studio-link" href="https://app.openmusicrepository.com/convertir-pdf" target="_blank" rel="noopener">Estudio OMR ↗</a>
+      <a href="/cover.html">Guía y demo</a>
     </nav>
     <div class="topbar-right"><button id="articles-button" class="button button-quiet button-small hidden" type="button">Artículos</button>
         <button id="inbox-button" class="button button-quiet hidden" type="button" aria-label="Mensajes">✉ <span id="inbox-count">0</span></button><button id="account-label" class="account-label" type="button" aria-label="Editar mi perfil"></button><button id="logout-button" class="button button-quiet hidden" type="button">Salir</button></div>
@@ -789,15 +787,27 @@
       </section>
 
       <div class="welcome">
-        <div><p class="eyebrow">BIBLIOTECA Y BORRADORES</p><h2 class="section-h1">Trabajar con partituras</h2><p class="lead">Puedes recuperar una obra de OSAP o comenzar una partitura desde cero.</p></div>
+        <div>
+          <p class="eyebrow">PARTITURAS Y BIBLIOTECA</p>
+          <h2 class="section-h1">Añadir o crear partituras</h2>
+          <p class="lead">Digitaliza un PDF con el Estudio OMR, busca una obra en el catálogo abierto OSAP o empieza una partitura desde cero.</p>
+        </div>
       </div>
 
-      <div class="choice-grid">
+      <div class="choice-grid" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr));">
+        <section class="panel choice-card">
+          <div class="choice-icon">✨</div>
+          <p class="eyebrow">PDF → MUSICXML · ARREGLOS · MP4</p>
+          <h2>Estudio OMR</h2>
+          <p class="muted">Convierte PDFs a MusicXML editable, genera arreglos corales (2–6 voces) y pistas o vídeos MP4 por cuerda, y publícalos directo en tu coro.</p>
+          <a id="library-studio-link" class="button button-primary button-wide" href="https://app.openmusicrepository.com/convertir-pdf" target="_blank" rel="noopener">Abrir Estudio OMR ↗</a>
+        </section>
+
         <section class="panel choice-card">
           <div class="choice-icon">⌕</div>
-          <p class="eyebrow">PARTIR DE UN ORIGINAL</p>
-          <h2>Buscar en OSAP</h2>
-          <p class="muted">Localiza una obra y elige una de sus representaciones disponibles para abrirla en el editor.</p>
+          <p class="eyebrow">CATÁLOGO ABIERTO OSAP</p>
+          <h2>Buscar obra en OSAP</h2>
+          <p class="muted">Localiza una obra del catálogo abierto y guárdala en tu biblioteca o ábrela en el editor.</p>
           <form id="search-form" class="search-form">
             <label class="sr-only" for="search-query">Obra, compositor o catálogo</label>
             <input id="search-query" name="query" type="search" placeholder="Obra, compositor, BWV, KV…" required>
@@ -810,37 +820,12 @@
           <div class="choice-icon">＋</div>
           <p class="eyebrow">EMPEZAR DESDE CERO</p>
           <h2>Nueva partitura</h2>
-          <p class="muted">Crea un borrador privado y abre MuseEncore para escribir una nueva composición.</p>
+          <p class="muted">Crea un borrador privado y ábrelo directamente en MuseEncore para escribir una composición.</p>
           <label for="new-title">Título provisional</label>
           <input id="new-title" type="text" maxlength="500" placeholder="Sin título">
           <button id="new-draft-button" class="button button-outline button-wide" type="button">Crear y abrir MuseEncore</button>
         </section>
       </div>
-
-      <article class="card library-card library-below">
-        <div class="card-head">
-          <div><p class="eyebrow">BIBLIOTECA</p><h2>Tu música, a mano</h2></div>
-          <span id="dash-library-summary" class="muted">0 elementos</span>
-        </div>
-        <form class="cover-search" id="dash-search-form" role="search">
-          <label class="sr-only" for="dash-query">Buscar en OSAP</label>
-          <input id="dash-query" type="search" placeholder="Busca una obra, compositor o catálogo…">
-          <button class="button button-primary" type="submit">Buscar</button>
-        </form>
-        <ul class="library-recents" id="dash-recent"><li class="muted">Aún no has guardado obras.</li></ul>
-        <div class="library-tips">
-          <p class="eyebrow">PARA EMPEZAR</p>
-          <ul>
-            <li>Busca una obra en OSAP y guárdala como referencia.</li>
-            <li>Sube un .mxl exportado de MuseScore.</li>
-            <li>Crea un borrador y ábrelo en MuseEncore.</li>
-          </ul>
-        </div>
-        <div class="card-actions">
-          <a class="button button-outline" href="#library-section">Abrir biblioteca</a>
-          <a class="button button-quiet" href="#draft-section">Nuevo borrador</a>
-        </div>
-      </article>
 
       <section id="results-section" class="results-section hidden">
         <div class="section-heading"><div><p class="eyebrow">CATÁLOGO OSAP</p><h2>Resultados de búsqueda</h2></div><span id="result-count" class="count"></span></div>
@@ -859,7 +844,7 @@
       </section>
 
       <section id="library-section" class="panel library-panel">
-        <div class="section-heading"><div><p class="eyebrow">BIBLIOTECA PERSONAL</p><h2>Tu biblioteca</h2><p class="muted">Obras propias y referencias del catálogo OSAP.</p></div><button id="library-refresh" class="button button-quiet" type="button">Actualizar</button></div>
+        <div class="section-heading"><div><p class="eyebrow">BIBLIOTECA</p><h2>Tu biblioteca y archivos del coro</h2><p class="muted">Obras guardadas, referencias de OSAP y material compartido por obra, versión y voz.</p></div><button id="library-refresh" class="button button-quiet" type="button">Actualizar</button></div>
         <div class="library-search">
           <label class="sr-only" for="library-query">Buscar en mi biblioteca</label>
           <input id="library-query" type="search" placeholder="Buscar en mi biblioteca…">
