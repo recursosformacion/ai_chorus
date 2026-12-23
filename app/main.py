@@ -1804,12 +1804,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     origins = list(cfg.cors_origins)
-    if cfg.editor_origin and cfg.editor_origin not in origins:
-        origins.append(cfg.editor_origin)
+    for _extra_origin in (
+        cfg.editor_origin,
+        "https://app.openmusicrepository.com",
+        "http://osap-app",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ):
+        if _extra_origin and _extra_origin not in origins:
+            origins.append(_extra_origin)
     if origins:
         app.add_middleware(
             CORSMiddleware, allow_origins=origins, allow_credentials=True,
-            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         )
 
@@ -6854,6 +6861,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     (user_id, user_id, user_id, user_id, user_id, user_id),
                 ).fetchall()
         return [_space_dto(row) for row in rows]
+
+    @app.get("/api/v1/studio/targets")
+    def list_studio_targets(
+        profile: dict[str, Any] = Depends(current_profile),
+    ) -> dict[str, Any]:
+        """Espacios y obras en los que el usuario puede publicar desde Estudio OSAP."""
+        user_id = str(profile["user_id"])
+        all_spaces = list_spaces(profile)
+        targets: list[dict[str, Any]] = []
+        with _connect(cfg) as conn:
+            for sp in all_spaces:
+                sid = str(sp.get("id") or "")
+                if not sid or not _can_edit_space_preparation(conn, sid, user_id, profile):
+                    continue
+                work_rows = conn.execute(
+                    "SELECT id, title, composer, status FROM preparation_works "
+                    "WHERE space_id = ? ORDER BY updated_at DESC LIMIT 100",
+                    (sid,),
+                ).fetchall()
+                targets.append(
+                    {
+                        "space_id": sid,
+                        "name": str(sp.get("name") or "Espacio"),
+                        "space_type": str(sp.get("space_type") or "group"),
+                        "group_id": sp.get("group_id"),
+                        "works": [
+                            {
+                                "id": str(w["id"]),
+                                "title": str(w["title"] or ""),
+                                "composer": w.get("composer"),
+                                "status": str(w.get("status") or "preparing"),
+                            }
+                            for w in work_rows
+                        ],
+                    }
+                )
+        return {"spaces": targets}
 
     @app.post("/api/v1/spaces", status_code=201)
     def create_space(

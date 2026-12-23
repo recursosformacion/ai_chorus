@@ -349,6 +349,21 @@
       button.title = `Trabajo activo: ${name}. Cambiar grupo o proyecto.`;
       button.setAttribute("aria-label", `Cambiar trabajo activo (${name})`);
     }
+    const studioOrigin = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+      ? "http://osap-app"
+      : "https://app.openmusicrepository.com";
+    const studioParams = new URLSearchParams();
+    if (activeProjectSpace && activeProjectSpace.id) {
+      studioParams.set("chorus_space", activeProjectSpace.id);
+    } else if (group && group.id) {
+      studioParams.set("chorus_group", group.id);
+    }
+    if (name) studioParams.set("chorus_name", name);
+    const studioHref = `${studioOrigin}/convertir-pdf${studioParams.toString() ? `?${studioParams.toString()}` : ""}`;
+    for (const id of ["nav-studio-link", "repertoire-studio"]) {
+      const link = $(id);
+      if (link) link.href = studioHref;
+    }
   }
 
   function openGroupPicker() {
