@@ -109,8 +109,8 @@ Las referencias a documentación técnica al final de cada ficha permiten rastre
 - **Servicio objetivo:** seleccionar cuerda, obtener materiales específicos, destacar o atenuar voces, practicar con o sin la propia voz, repetir fragmentos y trabajar con tempo ajustable.
 - **Valor:** facilita el estudio autónomo y la preparación individual antes del ensayo colectivo.
 - **Base técnica prevista:** módulo de generación integrado en Chorus, que recibe una partitura autorizada mediante un adaptador y devuelve materiales vinculados a la obra y a su versión.
-- **Estado documental:** existe una implementación histórica descrita en `AI_GAMEPC2/src/chorus`, con contrato ScoreContract, caso de uso de generación, generadores PDF/audio y pruebas. No se ha demostrado en esta revisión que ese código esté localizado e integrado en el repositorio actual de Chorus. El roadmap actual mantiene la integración como pendiente.
-- **Validación necesaria:** localizar y auditar el código, ejecutar sus pruebas, comprobar la entrada musical real, validar la extracción por cuerda y medir la calidad de cada material generado. Hasta entonces, no presentar Chorus Study como una función integrada y operativa.
+- **Estado documental:** el prototipo histórico sí se ha localizado en las ramas antiguas `AI_GAMEPC2/power-mat` y `AI_GAMEPC2/v6`, pero fue retirado de `AI_GAMEPC2/main` por el commit `d0784ef` del 13-12-2026. Su único generador funcional producía un resumen textual de metadatos; los generadores PDF y audio y el exportador PDF estaban sin implementar. No era un motor SATB ni generaba particellas o pistas cantadas. No existe un módulo de estudio integrado en `ai_chorus/main`.
+- **Validación necesaria:** diseñar el contrato musical completo, implementar o reconstruir el motor, probar extracción real por cuerda y generar materiales reproducibles. No contabilizar el prototipo histórico como motor reutilizable ni presentar Chorus Study como función integrada y operativa.
 
 ### 4.2 Estudio guiado y explicación musical
 
@@ -206,7 +206,7 @@ Las referencias a documentación técnica al final de cada ficha permiten rastre
 | Preparación de repertorio | Modelo y API documentados | Piloto con repertorio y usuarios reales |
 | Visor PDF y multimedia | Función descrita en la interfaz | Matriz de formatos/dispositivos y pruebas de ensayo |
 | Agenda, mensajería y artículos | Módulos enumerados en runtime | Validación funcional por módulo |
-| Chorus Study SATB | Implementación histórica externa | Localización, auditoría, integración y pruebas |
+| Chorus Study SATB | Prototipo histórico retirado; no hay motor integrado | Contrato musical, desarrollo del motor e integración |
 | Estudio guiado | Objetivo | Datos musicales completos y evaluación pedagógica |
 | Síntesis vocal | Experimental/objetivo | Calidad vocal y musical demostrada |
 | Evaluación individual | Objetivo | Prototipo, consentimiento y validación de precisión |
