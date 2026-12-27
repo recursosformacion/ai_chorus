@@ -35,7 +35,7 @@ Repositorio: https://github.com/recursosformacion/Chorus/tree/main
 
 ### Servicios externos del ecosistema
 
-- osap-auth: identidad, autenticación, sesiones y perfil; integrado mediante API.
+- osap-auth: identidad, autenticación, sesiones y perfil; integrado mediante API. Emite tokens de usuario y de servicio diferenciados, con issuer/audience y scopes; el refresh rota el token y detecta reutilización. Chorus usa token de usuario para la sesión y un service token limitado para resolver nombres públicos M2M.
 - OSAP: catálogo compartido; Chorus consume APIs de lectura y no accede directamente a sus tablas.
 - OMR: servicio separado para reconocimiento y revisión de partituras. No se ha identificado una integración operativa desde el host Chorus en esta revisión.
 - osap-voice: investigación de síntesis vocal CPU separada. No se ha identificado una integración operativa desde el host Chorus en esta revisión.
