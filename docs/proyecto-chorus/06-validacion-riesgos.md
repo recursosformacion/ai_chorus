@@ -73,7 +73,7 @@ Un piloto pequeño sirve para comprobar viabilidad y detectar problemas; no perm
 
 | Riesgo | Señal o condición de activación | Mitigación y respuesta | Responsable funcional |
 |---|---|---|---|
-| Implementación histórica no localizable o no reutilizable | No se encuentra código, versión reproducible, licencia o pruebas | Cerrar auditoría; estimar reconstrucción como trabajo nuevo; no contar el activo como entregado | Arquitectura/desarrollo |
+| Reutilización errónea del prototipo histórico | Se intenta contabilizar el antiguo generador textual como motor SATB o se presuponen generadores PDF/audio operativos | Registrar que el prototipo fue retirado de main y que PDF/audio no estaban implementados; presupuestar el motor musical como desarrollo nuevo | Arquitectura/desarrollo |
 | Contrato musical insuficiente | Faltan notas, duraciones, letra, repeticiones o trazabilidad para un caso de uso | Versionar y ampliar el contrato; añadir casos de prueba; bloquear integración hasta aceptar el contrato | Arquitectura musical |
 | Errores de generación SATB | Diferencias con la partitura en notas, ritmo, silencios o asignación de voces | Corpus de referencia, pruebas por evento y compás, revisión musical y regresión | Desarrollo y asesoría musical |
 | Errores de origen OMR | La partitura de entrada contiene incertidumbre o errores | Conservar procedencia, señalar incertidumbre y permitir revisión humana; no atribuir automáticamente el error al motor de estudio | Equipo de datos/OMR |
