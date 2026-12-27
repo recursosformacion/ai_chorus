@@ -73,7 +73,7 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 - Se inspeccionaron árboles, commits, documentos y código fuente en GitHub.
 - No se ejecutó pytest, Flutter test, Flutter analyze ni CI en esta revisión.
 - No se comprobaron servicios en ejecución, credenciales, despliegues ni producción.
-- No se auditó el código interno de osap-auth; se revisó el contrato que utiliza Chorus.
+- En osap-auth se inspeccionaron rutas y casos de uso seleccionados (login, refresh, tokens y M2M), pero no todo el repositorio ni sus despliegues; tampoco se ejecutaron sus pruebas.
 - La presencia de rutas y tests en el repositorio no acredita que el despliegue esté actualizado.
 
 ## Próximas evidencias a obtener
