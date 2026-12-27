@@ -60,6 +60,15 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 - lib/features/downloads/work_download_screen.dart: descarga selectiva por trabajo. Contiene un texto informativo desactualizado sobre resource_id.
 - test/file_download_integrity_test.dart: pruebas unitarias del helper de integridad; no se ejecutó en esta revisión.
 
+## Ejecuciones CI consultadas
+
+- ai_chorus, commit e6ab1337e8f4163ba8475168b0d421dff7ffd8b4:
+  - Run 52159248289 (Test Suite): migraciones MariaDB y pruebas de integración pasaron; Unit Tests falló en tests/test_web_assets.py::test_chorus_web_entrypoint_and_assets_exist. Resultado del job unitario: 80 passed, 1 failed, 204 deselected.
+  - Run 52159248265 (Chorus API and V6 tests): 106 passed, 181 skipped y 1 failed; el fallo es la misma aserción por id="dash-search-form".
+- Chorus móvil, commit fc709f4ca57668797da6f4192a1ae0ca443c3057: workflow Flutter analyze and Android build, success. Run 50350074500.
+- ai_osap-voice, commit 120316a5a41bcb9fe8ab69eac121ee39d221df9e: Extractor tests y DiffSinger intelligibility comparison, ambos success. Runs 52008435374 y 52008435353.
+- ai_chorus, commit documental 6690cf66a5b85879416ad34505d0114c038c89ad: los dos workflows estaban queued al consultar. Chorus móvil, commit documental e67fd360930173971f84e0ee9cb49fec2fb32bdb: workflow in_progress al consultar.
+
 ## Discrepancias documentales detectadas
 
 1. docs/FLUTTER_ARCHITECTURE.md del cliente móvil afirma que no existe refresh nativo, que el host no ofrece Range y que falta resource_id; el código host/móvil y docs/INTEGRATION.md ya muestran esos contratos.
