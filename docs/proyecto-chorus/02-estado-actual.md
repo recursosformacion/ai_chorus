@@ -73,6 +73,17 @@ Hay documentación y texto de interfaz desactualizados:
 
 Estas discrepancias deben corregirse en documentación y, cuando se autorice modificar código, en el texto de la pantalla de descargas.
 
+## Estado de CI observado
+
+Se consultaron ejecuciones asociadas a los commits de referencia:
+- ai_chorus, commit de código e6ab1337: las pruebas de migración e integración MariaDB finalizaron correctamente. La suite unitaria falló por una única aserción en tests/test_web_assets.py: espera id="dash-search-form", ausente en web/index.html. El JavaScript conserva un listener opcional para ese formulario, por lo que la prueba parece desactualizada respecto a la interfaz, pero el fallo debe corregirse o justificarse antes de declarar CI verde.
+- En la misma revisión, la suite completa registró 106 pasadas, 181 omitidas y 1 fallida; varias pruebas que requieren CHORUS_DATABASE_URL se omitieron en el job sin base de datos. El job específico MariaDB de integración sí pasó.
+- Chorus móvil, commit de código fc709f4c: workflow Flutter analyze and Android build completado correctamente. El commit posterior e67fd360 solo actualizó documentación y su workflow estaba en curso al consultar.
+- ai_osap-voice, commit 120316a5: los workflows Extractor tests y DiffSinger intelligibility comparison finalizaron correctamente; son pruebas del servicio Voice, no integración con Chorus.
+- Los commits consultados de AI_GAMEPC2, AI_osap-auth y AI_osap_omr no devolvieron ejecuciones push en la consulta realizada. Esto no demuestra ausencia de pruebas, solo ausencia de una ejecución asociada a esos commits.
+
+No se ejecutaron manualmente estas suites durante la revisión. Los estados anteriores proceden de GitHub Actions y deben vincularse a los commits indicados.
+
 ## Clasificación de madurez
 
 - Implementado en código: existe una ruta o componente en la rama principal consultada.
