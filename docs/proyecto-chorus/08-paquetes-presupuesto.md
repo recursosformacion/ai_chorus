@@ -51,7 +51,7 @@ Aceptación: representación suficiente de los casos acordados y pruebas reprodu
 **Objetivo:** generar materiales de práctica por parte y conjuntos.
 
 Tareas:
-- Integrar o reconstruir el generador tras la auditoría.
+- Desarrollar el motor musical desde el contrato aprobado; reutilizar solo elementos conceptuales del prototipo antiguo si aportan valor demostrado. No presupuestar una integración de motor SATB existente.
 - Generar partes y mezcla, controlar tempo y fragmentos.
 - Resolver silencios, repeticiones y particularidades acordadas.
 - Integrar el servicio con Chorus y registrar versiones.
