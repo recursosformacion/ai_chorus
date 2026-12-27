@@ -1,63 +1,68 @@
-# Revisión técnica inicial del generador Chorus Study
+# Revisión del ScoreContract y su adecuación al estudio musical
 
-## 1. Paquete localizado
+## 1. Ubicación y estado
 
-En `recursosformacion/AI_GAMEPC2/src/chorus` se localizaron:
-- `domain/material_type.py`
-- `domain/study_material.py`
-- `application/use_cases/generate_materials.py`
-- `ports/study_material_generator.py`
-- `infrastructure/generators/exercise_generator.py`
-- `infrastructure/generators/pdf_generator.py`
-- `infrastructure/generators/audio_generator.py`
-- `infrastructure/exporters/pdf_exporter.py`
-- `contract/model.py`
-- `contract/bridge.py`
-- `bootstrap/*`
-- `web/app.py`
+El contrato ScoreContract v1 se encuentra actualmente en AI_GAMEPC2/src/osap/domain/score_contract.py. El blob consultado en main tiene SHA cc76bda7ea6dc3fdd6b600b4aca8d0404a3be5bd.
 
-Tests localizados: `test_domain.py`, `test_generate_materials.py`, `test_score_contract.py` y `test_web.py`.
+La implementación histórica Chorus Study tenía una copia del contrato y un bridge en src/chorus/contract. Ese paquete fue eliminado de AI_GAMEPC2/main por el commit d0784ef del 13-12-2026. El contrato permaneció en el dominio OSAP.
 
-## 2. Valor reutilizable
+## 2. Contenido del contrato v1
 
-El generador tiene límites reconocibles: StudyMaterial/MaterialType expresan resultados; GenerateMaterialsUseCase coordina generadores; ExerciseGenerator produce material estructural; el contrato JSON desacopla el transporte de las clases Python OSAP.
+El documento serializable contiene:
+- schema_version;
+- title y composer;
+- structure: parts, measures, notes, voices y has_lyrics;
+- quality: level y report;
+- diagnostics: errors y warnings.
 
-Se conserva como módulo funcional Chorus Study dentro de la aplicación Chorus. No tendrá una biblioteca ni persistencia independiente.
+El parser valida tipos, versión y rangos de puntuación. El contrato es útil para comunicar metadatos de una partitura ya validada y un resumen de calidad.
 
-## 3. Límites de ScoreContract
+## 3. Lo que no contiene
 
-El `ScoreContract` es una entrada especializada para generar materiales a partir de un Score validado. No representa:
-- Work canónica completa;
-- Resource o File V6;
-- metadatos, relaciones o versiones completas de la persistencia propia;
-- derechos, licencia, uploader o procedencia;
-- borradores, revisiones o publicación.
+No transporta:
+- lista de partes con identificadores y nombres detallados;
+- eventos de nota;
+- alturas/pitch, octava o alteraciones;
+- duración notacional y temporal;
+- posición temporal y orden de reproducción;
+- silencios y ligaduras;
+- voz/instrumento y asignación de eventos;
+- letra, sílabas y su alineación con notas;
+- compás, clave, armadura, tempo y cambios de tempo;
+- repeticiones, saltos, anacrusa y ocurrencias de compases;
+- vínculos a fragmentos o segmentos de práctica.
 
-El bridge reconstruye un Score con identificador marcador y contenido vacío. Puede servir al generador que consume los campos estructurales, pero no es un modelo de biblioteca o edición.
+Por tanto, el contrato actual no puede ser la entrada única para separar voces, generar partitellas, construir pistas de ensayo ni producir ejercicios musicales contextualizados.
 
-**Conclusión:** mantener ScoreContract como contrato de entrada del generador si las pruebas lo avalan. No usarlo como contrato general de Chorus ni como sustituto del modelo V6.
+## 4. Pérdida de información del bridge histórico
 
-## 4. Adaptación al modelo de contenido
+El bridge de la implementación antigua reconstruía un Score con contenido vacío y un identificador marcador. Esa decisión se documentaba como pérdida consciente porque el generador de entonces solo utilizaba metadatos.
 
-Chorus tendrá dos fuentes de entrada:
-- Work/Resource/File propios, almacenados en su instancia de Chorus conforme al modelo y formato V6.
-- Resource/File OSAP consultado mediante API y con acceso autorizado.
+No debe utilizarse ese Score reconstruido como si contuviera la partitura original. Cualquier proceso musical debe recibir la secuencia real de eventos o una representación normalizada que preserve la información requerida.
 
-Un adaptador de Chorus obtiene el contenido musical, valida/normaliza los datos necesarios y construye el contrato de entrada del generador. El módulo no consulta directamente la base de datos Chorus ni gestiona autenticación.
+## 5. Decisión
 
-El resultado StudyMaterial y sus ficheros se guardan en la persistencia propia de Chorus, usando el modelo/formato V6 donde corresponda, asociados a la obra/revisión de origen.
+Mantener ScoreContract v1 para el intercambio de metadatos y calidad si sigue siendo útil a OSAP. No ampliarlo de forma improvisada ni convertirlo en el contrato de biblioteca Work/Resource/File.
 
-## 5. Acoplamiento observado
+Para Chorus Study se debe diseñar un contrato musical separado y versionado, o una extensión explícita compatible, que incluya los eventos musicales necesarios. La elección se hará mediante ADR después de definir casos de uso y pruebas.
 
-GenerateMaterialsUseCase tipa Score de OSAP mediante TYPE_CHECKING, mientras ExerciseGenerator importa QualityReport de OSAP en tiempo de ejecución. La independencia no es completa. Antes de extraer, hay que decidir si se normalizan los datos de calidad en el contrato o se mantiene un adaptador explícito.
+## 6. Requisitos mínimos del contrato de estudio
 
-## 6. Estado de verificación
+- Identidad y procedencia: Work, Resource, File, revisión y checksum cuando corresponda.
+- Partes: identificador, nombre, instrumento/voz y orden.
+- Tiempo: compás impreso, ocurrencia de reproducción, pulso, tempo y cambios.
+- Eventos: altura, duración, inicio, fin, silencio, articulación y ligaduras cuando estén disponibles.
+- Texto: letra, sílabas, fonemas opcionales y alineación con eventos.
+- Estructura: anacrusa, repeticiones, saltos y secciones.
+- Calidad: diagnósticos, incertidumbre y trazabilidad a la validación original.
+- Versionado: schema_version, compatibilidad y reglas de migración.
 
-Revisión estática de archivos accesibles en GitHub. No se han ejecutado tests, no se ha probado la web localmente y no se ha verificado contra una instancia viva de OSAP. No se declara que el paquete esté listo para extracción.
+## 7. Pruebas necesarias
 
-Siguientes comprobaciones:
-1. Ejecutar la suite existente.
-2. Revisar configuración y endpoints OSAP usados.
-3. Verificar el contrato de Score vigente.
-4. Diseñar adaptadores para el contenido V6 propio y el contenido OSAP.
-5. Extraer el generador con pruebas de equivalencia.
+- Round-trip de serialización sin pérdida de los campos requeridos.
+- Casos MusicXML con varias partes, voces, silencios, ligaduras, anacrusa y repeticiones.
+- Comparación evento a evento contra una referencia validada.
+- Rechazo explícito de versiones o datos no soportados.
+- Trazabilidad desde cada material generado hasta el archivo y revisión de origen.
+
+La prueba de un contrato de metadatos no equivale a demostrar que el sistema puede generar materiales musicales.
