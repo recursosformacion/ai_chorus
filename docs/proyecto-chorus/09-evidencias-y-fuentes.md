@@ -15,6 +15,7 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 | OSAP | https://github.com/recursosformacion/AI_GAMEPC2/tree/main | 9902a9d6cadb41eb36ddc724d76bbbff099f9242 |
 | OMR | https://github.com/recursosformacion/AI_osap_omr/tree/main | fddb2e4bac2cdfcfca0e6147d8ca4624c8cbdd49 |
 | Voice | https://github.com/recursosformacion/ai_osap-voice/tree/main | 120316a5a41bcb9fe8ab69eac121ee39d221df9e |
+| Auth | https://github.com/recursosformacion/AI_osap-auth/tree/main | ae0f33881851ee1ee78c2087e295917fb5f7b5d1 |
 
 ### Evidencia del motor histórico
 
