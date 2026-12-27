@@ -1,19 +1,77 @@
-# Registro de evidencias
+# Registro de evidencias y fuentes
 
-## Procedimiento
-Registrar para cada evidencia: componente, repositorio, commit, fecha, entorno, procedimiento, resultado, limitaciones y responsable. Un documento de diseño no equivale a una prueba ejecutada; una prueba CI no equivale a producción.
+## Criterio
 
-## Fuentes de partida
-- Chorus: docs/architecture-consolidated.md, docs/workspaces-and-preparation.md, docs/study-module.md, docs/existing-implementation-assessment.md, docs/v6-pilot-schema.md, docs/integration-contracts.md.
-- Móvil: https://github.com/recursosformacion/Chorus/blob/main/docs/INTEGRATION.md
-- OSAP: https://github.com/recursosformacion/AI_GAMEPC2/blob/main/docs/chorus-product.md
-- Contrato: https://github.com/recursosformacion/AI_GAMEPC2/blob/main/src/osap/domain/score_contract.py
-- OMR: https://github.com/recursosformacion/AI_osap_omr
-- Voice: https://github.com/recursosformacion/ai_osap-voice
-- Storage: https://github.com/recursosformacion/AI_osap-storage
+Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha, entorno, procedimiento, resultado y limitaciones. Una documentación de diseño no equivale a una prueba ejecutada; una prueba en CI no equivale a validación local o producción.
 
-## Límites de la revisión
-Revisión estática de documentación y parte del código accesible en main. No se ha ejecutado el software ni comprobado producción. Las referencias históricas a src/chorus en OSAP no coinciden con el árbol consultado. Pendiente localizar su implementación actual y verificar su historial.
+## Revisión estática del 27-12-2026
 
-## Próximas evidencias
-Inventario de commits y versiones, pruebas reproducibles, corpus con derechos, demostración SATB, mediciones de latencia y funcionamiento offline, validación musical por profesionales y entrevistas de necesidades. Registrar resultados y fallos, sin inventar cifras.
+### Repositorios y revisiones consultadas
+
+| Componente | Repositorio / ref | Commit consultado |
+|---|---|---|
+| Chorus host | https://github.com/recursosformacion/ai_chorus/tree/main | e6ab1337e8f4163ba8475168b0d421dff7ffd8b4 |
+| Chorus móvil | https://github.com/recursosformacion/Chorus/tree/main | fc709f4ca57668797da6f4192a1ae0ca443c3057 |
+| OSAP | https://github.com/recursosformacion/AI_GAMEPC2/tree/main | 9902a9d6cadb41eb36ddc724d76bbbff099f9242 |
+| OMR | https://github.com/recursosformacion/AI_osap_omr/tree/main | fddb2e4bac2cdfcfca0e6147d8ca4624c8cbdd49 |
+| Voice | https://github.com/recursosformacion/ai_osap-voice/tree/main | 120316a5a41bcb9fe8ab69eac121ee39d221df9e |
+
+### Evidencia del motor histórico
+
+- Rama histórica AI_GAMEPC2/power-mat, commit 6c98b5acb2556f8397cadb8314a5d1d618cb5ef9 (27-10-2026): contiene src/chorus y tests/chorus.
+- Rama histórica AI_GAMEPC2/v6, commit 1fe75cca92d76c5db2e94a53ad242b7ff7783346 (12-11-2026): conserva ese paquete.
+- Commit d0784ef de AI_GAMEPC2/main (13-12-2026): elimina src/chorus, tests/chorus y tools/cpdl-exporter, y traslada ScoreContract a src/osap/domain.
+- En la versión histórica, ExerciseGenerator produce un resumen textual de metadatos. AudioGenerator, PDFGenerator y PDFExporter tienen NotImplementedError.
+- Las pruebas históricas verifican contrato, metadatos y texto de ejercicio; no acreditan generación de audio SATB o particellas.
+
+### Contrato Score actual
+
+- Archivo: https://github.com/recursosformacion/AI_GAMEPC2/blob/main/src/osap/domain/score_contract.py
+- Blob SHA consultado: cc76bda7ea6dc3fdd6b600b4aca8d0404a3be5bd.
+- Versión de esquema: 1.
+- Campos: título, compositor, recuentos de estructura, presencia de letra, nivel/informe de calidad y diagnósticos.
+- No contiene eventos de nota, alturas, duraciones, silencios, letra por evento, tempo ni repeticiones.
+
+### Backend Chorus
+
+- app/main.py: endpoints de login web/nativo, refresh, OIDC, biblioteca, colecciones, grupos, agenda, eventos, mensajes, artículos, catálogo, borradores, editor, espacios, trabajos, items y archivos.
+- docs/workspaces-and-preparation.md: modelo Space/PreparationWork/Item/File y reglas de autorización.
+- docs/mysql.md: migraciones MySQL/MariaDB.
+- docs/integration-contracts.md: separación de Chorus, OSAP, Auth y modelo V6.
+- docs/study-module.md, docs/existing-implementation-assessment.md y docs/score-contract-review.md: documentos históricos revisados y actualizados para reflejar que el motor no está integrado.
+
+### Cliente móvil
+
+- docs/INTEGRATION.md: rutas nativas, espacios, trabajos, items, archivos y contrato offline.
+- lib/core/network/chorus_api.dart: refresh nativo al recibir 401 y descarga autenticada en streaming.
+- lib/core/storage/local_database.dart: caché SQLite, posiciones de lectura y registro de descargas por cuenta.
+- lib/core/storage/file_download_service.dart: fichero temporal, tamaño, SHA-256 y persistencia local.
+- lib/features/viewer/material_viewer.dart: visor PDF/audio/vídeo y filtrado por resource_id.
+- lib/features/concerts/concert_flow.dart: flujo espacio → trabajo → canción.
+- lib/features/downloads/work_download_screen.dart: descarga selectiva por trabajo. Contiene un texto informativo desactualizado sobre resource_id.
+- test/file_download_integrity_test.dart: pruebas unitarias del helper de integridad; no se ejecutó en esta revisión.
+
+## Discrepancias documentales detectadas
+
+1. docs/FLUTTER_ARCHITECTURE.md del cliente móvil afirma que no existe refresh nativo, que el host no ofrece Range y que falta resource_id; el código host/móvil y docs/INTEGRATION.md ya muestran esos contratos.
+2. README.md del cliente móvil conserva una lista de integraciones pendientes que no está alineada con el código y docs/INTEGRATION.md.
+3. WorkDownloadScreen informa de que el host no devuelve resource_id, pero el DTO actual sí lo incluye.
+4. Los documentos previos de ai_chorus describían el motor histórico como existente/integrable, sin reflejar su eliminación de AI_GAMEPC2/main ni su alcance real limitado.
+
+## Límites de esta revisión
+
+- Se inspeccionaron árboles, commits, documentos y código fuente en GitHub.
+- No se ejecutó pytest, Flutter test, Flutter analyze ni CI en esta revisión.
+- No se comprobaron servicios en ejecución, credenciales, despliegues ni producción.
+- No se auditó el código interno de osap-auth; se revisó el contrato que utiliza Chorus.
+- La presencia de rutas y tests en el repositorio no acredita que el despliegue esté actualizado.
+
+## Próximas evidencias a obtener
+
+- Resultados CI y ejecución local de backend y móvil, ligados a commits concretos.
+- Pruebas de permisos, secciones, revocación y separación de espacios.
+- Pruebas de login/refresh nativo, cierre de sesión y aislamiento de caché por cuenta.
+- Pruebas offline reales en Android/iOS, con pérdida y recuperación de red.
+- Contrato musical completo, corpus autorizado y pruebas de fidelidad por evento/compás/voz.
+- Demostración del futuro motor de estudio con materiales reproducibles y revisión musical.
+- Evidencias de backup, restauración, monitorización y versión desplegada.
