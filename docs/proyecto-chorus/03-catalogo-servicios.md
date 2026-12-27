@@ -235,4 +235,4 @@ Las referencias a documentación técnica al final de cada ficha permiten rastre
 - [Auditoría de la implementación anterior](../existing-implementation-assessment.md)
 - [Revisión del ScoreContract](../score-contract-review.md)
 - [Roadmap](../roadmap.md)
-- [Integración móvil](../../../../Chorus/docs/INTEGRATION.md) — ruta referencial; confirmar disponibilidad y contenido al preparar la entrega de evidencias.
+- [Integración móvil](https://github.com/recursosformacion/Chorus/blob/main/docs/INTEGRATION.md) — ruta referencial; confirmar disponibilidad y contenido al preparar la entrega de evidencias.
