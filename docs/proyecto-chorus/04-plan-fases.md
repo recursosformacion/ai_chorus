@@ -49,7 +49,7 @@ Actividades:
 **Objetivo:** ofrecer un flujo fiable de preparación y práctica coral a partir de una partitura validada.
 
 Actividades:
-- Integrar o reconstruir el generador solo después de la auditoría F0 y la aceptación del contrato F1.
+- Desarrollar el motor musical desde el contrato aprobado. Reutilizar selectivamente patrones o tipos históricos solo si el análisis lo justifica; no presuponer que exista un motor SATB reutilizable.
 - Generar materiales por voz/parte y mezcla conjunta.
 - Permitir selección de voz, tempo, fragmento, repetición y reproducción de referencia.
 - Gestionar entradas, silencios, compases incompletos y repeticiones musicales según el contrato.
