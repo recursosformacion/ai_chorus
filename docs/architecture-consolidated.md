@@ -1,3 +1,7 @@
+> **Nota de vigencia (27-12-2026):** este documento es una fotografía histórica de la auditoría y del diseño del 21-11-2026. No debe utilizarse como descripción del estado actual sin contrastarlo con el código. Desde entonces se implementaron espacios y rutas canónicas por space_id; el estado actual se describe en [workspaces-and-preparation.md](workspaces-and-preparation.md) y [api-runtime.md](api-runtime.md). Para el estado general del producto, consultar [proyecto-chorus/02-estado-actual.md](proyecto-chorus/02-estado-actual.md). Las tablas marcadas como ausentes y los endpoints enumerados como pendientes corresponden a aquella revisión, no necesariamente al estado actual.
+
+---
+
 # Chorus — Arquitectura definitiva de espacios de trabajo y preparación
 
 **Versión:** 1.0 (Documento consolidado)  
