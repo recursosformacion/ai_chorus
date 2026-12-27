@@ -41,6 +41,14 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 - docs/integration-contracts.md: separación de Chorus, OSAP, Auth y modelo V6.
 - docs/study-module.md, docs/existing-implementation-assessment.md y docs/score-contract-review.md: documentos históricos revisados y actualizados para reflejar que el motor no está integrado.
 
+### osap-auth
+
+- api/routes/auth.py: login, refresh y logout de usuario.
+- application/use_cases/refresh.py: rotación de refresh, detección de reutilización y revocación de sesión en caso de replay.
+- infrastructure/jwt/tokens.py: tokens USER y SERVICE diferenciados; validación de issuer/audience y claims de tipo; evita PII en access tokens.
+- api/routes/m2m_users.py y application/use_cases/m2m_users.py: endpoint M2M con audiencia osap-auth y scope auth:read_public_names, que devuelve datos públicos mínimos y limita el lote.
+- tests/test_refresh.py, tests/test_audience.py y tests/test_m2m_users.py: cobertura automatizada existente; no ejecutada en esta revisión.
+
 ### Cliente móvil
 
 - docs/INTEGRATION.md: rutas nativas, espacios, trabajos, items, archivos y contrato offline.
