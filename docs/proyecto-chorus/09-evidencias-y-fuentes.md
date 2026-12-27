@@ -76,6 +76,7 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 3. WorkDownloadScreen informa de que el host no devuelve resource_id, pero el DTO actual sí lo incluye. El texto de interfaz queda pendiente de corrección cuando se autorice modificar código.
 4. Los documentos previos de ai_chorus describían el motor histórico como existente/integrable, sin reflejar su eliminación de AI_GAMEPC2/main ni su alcance real limitado. Se han corregido los documentos técnicos en docs/, pero el README.md de la raíz de ai_chorus todavía dice que el generador existente se conserva como módulo de Chorus; queda pendiente corregirlo fuera de docs/.
 5. docs/api-runtime.md contenía notas fechadas de despliegue y SQLite del 11-11-2026 que podían confundirse con el estado actual. Se ha añadido una advertencia que las identifica como históricas y remite a la configuración vigente de MySQL/MariaDB.
+6. AI_osap-auth/docs/identity-boundary-v1.md todavía presenta token_use como una propuesta no implementada, mientras que infrastructure/jwt/tokens.py ya emite typ y token_use para tokens de usuario y de servicio. Conviene alinear ese documento en el repositorio de Auth.
 
 ## Límites de esta revisión
 
