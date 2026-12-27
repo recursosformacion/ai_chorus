@@ -1,3 +1,5 @@
+> **Nota de vigencia (27-12-2026):** los apartados de verificación, página de prueba, login OIDC y despliegue que llevan fecha 2026-11-11 son registros históricos de aquel entorno. No prueban el estado actual de producción ni deben prevalecer sobre la configuración y las migraciones vigentes descritas en [mysql.md](mysql.md). Para cualquier declaración de despliegue actual hay que registrar versión, entorno y comprobación reciente.
+
 # Chorus API runtime (piloto)
 
 ## Arranque del backend
