@@ -56,7 +56,8 @@ Registrar para cada evidencia: repositorio, rama/ref, commit o blob, ruta, fecha
 1. docs/FLUTTER_ARCHITECTURE.md del cliente móvil afirma que no existe refresh nativo, que el host no ofrece Range y que falta resource_id; el código host/móvil y docs/INTEGRATION.md ya muestran esos contratos.
 2. README.md del cliente móvil conserva una lista de integraciones pendientes que no está alineada con el código y docs/INTEGRATION.md.
 3. WorkDownloadScreen informa de que el host no devuelve resource_id, pero el DTO actual sí lo incluye.
-4. Los documentos previos de ai_chorus describían el motor histórico como existente/integrable, sin reflejar su eliminación de AI_GAMEPC2/main ni su alcance real limitado.
+4. Los documentos previos de ai_chorus describían el motor histórico como existente/integrable, sin reflejar su eliminación de AI_GAMEPC2/main ni su alcance real limitado. El README.md de la raíz de ai_chorus todavía dice que el generador existente se conserva como módulo de Chorus; esa frase ya no describe el estado de main y queda pendiente de corregir fuera de docs/. 
+5. El README.md de la raíz del cliente móvil conserva una lista de integraciones pendientes que no coincide con docs/INTEGRATION.md ni con el código actual.
 
 ## Límites de esta revisión
 
